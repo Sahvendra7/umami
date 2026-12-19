@@ -164,6 +164,44 @@ test.describe('Websites', () => {
     expect(denied.status).toBe(401);
   });
 
+  test('POST /api/websites/{websiteId} allows the owner and team members only', async ({
+    admin,
+    user,
+    viewer,
+    seed,
+  }) => {
+    const owned = await createWebsite(user);
+    const team = await createTeam(admin);
+    const teamOwned = await createWebsite(admin, { teamId: team.id });
+
+    try {
+      const name = uniqueName('authz');
+      const hostileOwned = await viewer.post(`/api/websites/${owned.id}`, { name });
+      const hostileTeam = await viewer.post(`/api/websites/${teamOwned.id}`, { name });
+      // `viewer` is view-only, so also check a regular user before they join the team.
+      const nonMember = await user.post(`/api/websites/${teamOwned.id}`, { name });
+      const joined = await admin.post(`/api/teams/${team.id}/users`, {
+        userId: seed.user.id,
+        role: 'team-member',
+      });
+      const owner = await user.post(`/api/websites/${owned.id}`, { name });
+      const collaborator = await user.post(`/api/websites/${teamOwned.id}`, { name });
+
+      expect(hostileOwned.status).toBe(401);
+      expect(hostileTeam.status).toBe(401);
+      expect(nonMember.status).toBe(401);
+      expect(joined.status).toBe(200);
+      expect(owner.status).toBe(200);
+      expect(owner.body).toMatchObject({ id: owned.id, name });
+      expect(collaborator.status).toBe(200);
+      expect(collaborator.body).toMatchObject({ id: teamOwned.id, name });
+    } finally {
+      await deleteWebsite(admin, owned.id);
+      await deleteWebsite(admin, teamOwned.id);
+      await deleteTeam(admin, team.id);
+    }
+  });
+
   test('POST /api/websites/{websiteId} manages the legacy share id', async ({ admin }) => {
     const created = await admin.post(`/api/websites/${websiteId}`, { shareId: 'SPECSHARE1' });
     const removed = await admin.post(`/api/websites/${websiteId}`, { shareId: null });
