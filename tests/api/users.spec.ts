@@ -161,6 +161,22 @@ test.describe('Users', () => {
     expect(denied.status).toBe(401);
   });
 
+  test('GET /api/users/{userId}/teams denies team members and unrelated users', async ({
+    user,
+    viewer,
+    seed,
+  }) => {
+    // `user` is a member of the admin's seeded team; sharing a team grants no access.
+    const self = await user.get(`/api/users/${seed.user.id}/teams`);
+    const collaborator = await user.get(`/api/users/${seed.admin.id}/teams`);
+    const hostile = await viewer.get(`/api/users/${seed.user.id}/teams`);
+
+    expect(self.status).toBe(200);
+    expect(self.body.data.map((t: any) => t.id)).toContain(seed.team.id);
+    expect(collaborator.status).toBe(401);
+    expect(hostile.status).toBe(401);
+  });
+
   test('DELETE /api/users/{userId} deletes a user', async ({ admin, user, seed }) => {
     const denied = await user.del(`/api/users/${userId}`);
     const self = await admin.del(`/api/users/${seed.admin.id}`);
