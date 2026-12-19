@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { expect, test } from './fixtures';
 import { ENTITY_TYPE, UNKNOWN_UUID } from './helpers/constants';
 import { dateRange } from './helpers/dates';
-import { deleteLink, uniqueName, uniqueSlug } from './helpers/entities';
+import { createLink, deleteLink, uniqueName, uniqueSlug } from './helpers/entities';
 
 test.describe('Links', () => {
   test.describe.configure({ mode: 'serial' });
@@ -128,6 +128,38 @@ test.describe('Links', () => {
     expect(unknown.status).toBe(401);
     expect(adminUnknown.status).toBe(200);
     expect(adminUnknown.body).toBeNull();
+  });
+
+  test('GET /api/links/{linkId} allows the owner and team members only', async ({
+    admin,
+    user,
+    viewer,
+    seed,
+  }) => {
+    // Non-admins on both allow paths: admins bypass the ownership and membership checks.
+    const owned = await createLink(user);
+    const shared = await createLink(admin, { teamId: seed.team.id });
+
+    try {
+      const owner = await user.get(`/api/links/${owned.id}`);
+      const collaborator = await user.get(`/api/links/${shared.id}`);
+      const hostileOwned = await viewer.get(`/api/links/${owned.id}`);
+      const hostileShared = await viewer.get(`/api/links/${shared.id}`);
+
+      expect(owner.status).toBe(200);
+      expect(owner.body).toMatchObject({ id: owned.id, userId: seed.user.id, teamId: null });
+      expect(collaborator.status).toBe(200);
+      expect(collaborator.body).toMatchObject({
+        id: shared.id,
+        userId: null,
+        teamId: seed.team.id,
+      });
+      expect(hostileOwned.status).toBe(401);
+      expect(hostileShared.status).toBe(401);
+    } finally {
+      await deleteLink(user, owned.id);
+      await deleteLink(admin, shared.id);
+    }
   });
 
   test('POST /api/links/{linkId} updates a link', async ({ admin, user, seed }) => {
