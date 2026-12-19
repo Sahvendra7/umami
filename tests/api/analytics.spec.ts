@@ -1,6 +1,7 @@
 import { expect, test } from './fixtures';
 import { EVENT_TYPE, UNKNOWN_UUID } from './helpers/constants';
 import { dateRange, TIMEZONE } from './helpers/dates';
+import { createWebsite, deleteWebsite } from './helpers/entities';
 
 const point = { x: expect.any(String), y: expect.any(Number) };
 
@@ -465,5 +466,29 @@ test.describe('Analytics', () => {
     expect(invalidUnit.status).toBe(400);
     expect(shared.status).toBe(200);
     expect(denied.status).toBe(401);
+  });
+
+  test('GET /api/realtime/{websiteId} is limited to the owner and team members', async ({
+    admin,
+    user,
+    viewer,
+    seed,
+  }) => {
+    // Admins bypass the view check, so the owner and collaborator are a regular user.
+    const teamWebsite = await createWebsite(admin, { teamId: seed.team.id });
+
+    try {
+      const owner = await user.get(`/api/realtime/${seed.website2.id}`);
+      const collaborator = await user.get(`/api/realtime/${teamWebsite.id}`);
+      const hostilePersonal = await viewer.get(`/api/realtime/${seed.website2.id}`);
+      const hostileTeam = await viewer.get(`/api/realtime/${teamWebsite.id}`);
+
+      expect(owner.status).toBe(200);
+      expect(collaborator.status).toBe(200);
+      expect(hostilePersonal.status).toBe(401);
+      expect(hostileTeam.status).toBe(401);
+    } finally {
+      await deleteWebsite(admin, teamWebsite.id);
+    }
   });
 });
