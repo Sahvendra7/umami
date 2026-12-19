@@ -1,6 +1,12 @@
 import { expect, test } from './fixtures';
 import { UNKNOWN_UUID } from './helpers/constants';
-import { createWebsite, deleteWebsite, uniqueName } from './helpers/entities';
+import {
+  createTeam,
+  createWebsite,
+  deleteTeam,
+  deleteWebsite,
+  uniqueName,
+} from './helpers/entities';
 
 test.describe('Annotations', () => {
   test.describe.configure({ mode: 'serial' });
@@ -188,5 +194,42 @@ test.describe('Annotations', () => {
     expect(again.status).toBe(404);
 
     annotationId = '';
+  });
+
+  test('POST /api/websites/{websiteId}/annotations allows team members and denies outsiders', async ({
+    admin,
+    user,
+    viewer,
+    seed,
+  }) => {
+    const team = await createTeam(admin);
+    let teamWebsiteId = '';
+
+    try {
+      const member = await admin.post(`/api/teams/${team.id}/users`, {
+        userId: seed.user.id,
+        role: 'team-member',
+      });
+      expect(member.status).toBe(200);
+
+      teamWebsiteId = (await createWebsite(admin, { teamId: team.id })).id;
+
+      const path = `/api/websites/${teamWebsiteId}/annotations`;
+      const data = { date: date.toISOString(), note: uniqueName('note') };
+      const denied = await viewer.post(path, data);
+      const owner = await admin.post(path, data);
+      const collaborator = await user.post(path, data);
+
+      expect(denied.status).toBe(401);
+      expect(owner.status).toBe(200);
+      expect(collaborator.status).toBe(200);
+      expect(collaborator.body).toMatchObject({ websiteId: teamWebsiteId, userId: seed.user.id });
+    } finally {
+      if (teamWebsiteId) {
+        await deleteWebsite(admin, teamWebsiteId);
+      }
+
+      await deleteTeam(admin, team.id);
+    }
   });
 });
