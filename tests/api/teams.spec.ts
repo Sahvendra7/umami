@@ -189,6 +189,37 @@ test.describe('Teams', () => {
     expect(denied.status).toBe(401);
   });
 
+  test('POST /api/teams/{teamId}/users/{userId} is denied to members and outsiders', async ({
+    admin,
+    user,
+    viewer,
+    seed,
+  }) => {
+    const team = await createTeam(admin);
+
+    try {
+      const added = await admin.post(`/api/teams/${team.id}/users`, {
+        userId: seed.user.id,
+        role: 'team-member',
+      });
+      expect(added.status).toBe(200);
+
+      const path = `/api/teams/${team.id}/users/${seed.user.id}`;
+      const hostile = await viewer.post(path, { role: 'team-manager' });
+      const collaborator = await user.post(path, { role: 'team-manager' });
+      const unchanged = await admin.get(path);
+      const owner = await admin.post(path, { role: 'team-view-only' });
+
+      expect(hostile.status).toBe(401);
+      expect(collaborator.status).toBe(401);
+      expect(unchanged.body).toMatchObject({ userId: seed.user.id, role: 'team-member' });
+      expect(owner.status).toBe(200);
+      expect(owner.body).toMatchObject({ userId: seed.user.id, role: 'team-view-only' });
+    } finally {
+      await deleteTeam(admin, team.id);
+    }
+  });
+
   test('DELETE /api/teams/{teamId}/users/{userId} removes a member', async ({ admin, seed }) => {
     const response = await admin.del(`/api/teams/${teamId}/users/${seed.viewer.id}`);
     const again = await admin.del(`/api/teams/${teamId}/users/${seed.viewer.id}`);
