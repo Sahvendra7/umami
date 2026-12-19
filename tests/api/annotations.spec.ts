@@ -10,6 +10,7 @@ test.describe('Annotations', () => {
   let websiteId = '';
   let annotationId = '';
   let base = '';
+  let teamWebsiteId = '';
 
   test.beforeAll(async ({ admin }) => {
     websiteId = (await createWebsite(admin)).id;
@@ -19,6 +20,10 @@ test.describe('Annotations', () => {
   test.afterAll(async ({ admin }) => {
     if (websiteId) {
       await deleteWebsite(admin, websiteId);
+    }
+
+    if (teamWebsiteId) {
+      await deleteWebsite(admin, teamWebsiteId);
     }
   });
 
@@ -98,6 +103,26 @@ test.describe('Annotations', () => {
     expect(paged.body.pageSize).toBe(1);
     expect(denied.status).toBe(401);
     expect(shared.status).toBe(200);
+  });
+
+  test('GET /api/websites/{websiteId}/annotations is limited to the owner and team members', async ({
+    admin,
+    user,
+    viewer,
+    seed,
+  }) => {
+    // Admins bypass the view check, so both allowed roles use a regular user.
+    teamWebsiteId = (await createWebsite(admin, { teamId: seed.team.id })).id;
+
+    const owner = await user.get(`/api/websites/${seed.website2.id}/annotations`);
+    const collaborator = await user.get(`/api/websites/${teamWebsiteId}/annotations`);
+    const hostilePersonal = await viewer.get(`/api/websites/${seed.website2.id}/annotations`);
+    const hostileTeam = await viewer.get(`/api/websites/${teamWebsiteId}/annotations`);
+
+    expect(owner.status).toBe(200);
+    expect(collaborator.status).toBe(200);
+    expect(hostilePersonal.status).toBe(401);
+    expect(hostileTeam.status).toBe(401);
   });
 
   test('GET /api/websites/{websiteId}/annotations/{annotationId} returns an annotation', async ({
