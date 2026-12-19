@@ -94,6 +94,39 @@ test.describe('Teams', () => {
     accessCode = newCode;
   });
 
+  test('POST /api/teams/{teamId} denies team members and unrelated users', async ({
+    admin,
+    user,
+    viewer,
+    seed,
+  }) => {
+    const team = await createTeam(admin);
+
+    try {
+      const added = await admin.post(`/api/teams/${team.id}/users`, {
+        userId: seed.user.id,
+        role: 'team-member',
+      });
+      expect(added.status).toBe(200);
+
+      const hostile = await viewer.post(`/api/teams/${team.id}`, { name: uniqueName('hostile') });
+      const collaborator = await user.post(`/api/teams/${team.id}`, {
+        name: uniqueName('collaborator'),
+      });
+      const unchanged = await admin.get(`/api/teams/${team.id}`);
+      const name = uniqueName('owner');
+      const owner = await admin.post(`/api/teams/${team.id}`, { name });
+
+      expect(hostile.status).toBe(401);
+      expect(collaborator.status).toBe(401);
+      expect(unchanged.body).toMatchObject({ name: team.name });
+      expect(owner.status).toBe(200);
+      expect(owner.body).toMatchObject({ id: team.id, name });
+    } finally {
+      await deleteTeam(admin, team.id);
+    }
+  });
+
   test('POST /api/teams/join adds the caller to a team', async ({ viewer, seed }) => {
     const response = await viewer.post('/api/teams/join', { accessCode });
     const again = await viewer.post('/api/teams/join', { accessCode });
