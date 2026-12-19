@@ -139,6 +139,51 @@ test.describe('Shares', () => {
     expect(unknown.status).toBe(404);
   });
 
+  test('GET /api/share/id/{shareId} is limited to the owner and team members', async ({
+    admin,
+    user,
+    viewer,
+    seed,
+  }) => {
+    const owned = await createWebsite(user);
+    const team = await createWebsite(admin, { teamId: seed.team.id });
+    const shareIds: string[] = [];
+
+    try {
+      for (const entityId of [owned.id, team.id]) {
+        const created = await admin.post('/api/share', {
+          entityId,
+          shareType: ENTITY_TYPE.website,
+          name: uniqueName('share'),
+          parameters: {},
+        });
+
+        expect(created.status).toBe(200);
+        shareIds.push(created.body.id);
+      }
+
+      const [ownedShareId, teamShareId] = shareIds;
+      const owner = await user.get(`/api/share/id/${ownedShareId}`);
+      const collaborator = await user.get(`/api/share/id/${teamShareId}`);
+      const hostileOwned = await viewer.get(`/api/share/id/${ownedShareId}`);
+      const hostileTeam = await viewer.get(`/api/share/id/${teamShareId}`);
+
+      expect(owner.status).toBe(200);
+      expect(owner.body).toMatchObject({ id: ownedShareId, entityId: owned.id });
+      expect(collaborator.status).toBe(200);
+      expect(collaborator.body).toMatchObject({ id: teamShareId, entityId: team.id });
+      expect(hostileOwned.status).toBe(401);
+      expect(hostileTeam.status).toBe(401);
+    } finally {
+      for (const id of shareIds) {
+        await admin.del(`/api/share/id/${id}`);
+      }
+
+      await deleteWebsite(admin, owned.id);
+      await deleteWebsite(admin, team.id);
+    }
+  });
+
   test('POST /api/share/id/{shareId} updates a share', async ({ admin, viewer }) => {
     const name = uniqueName('renamed');
     slug = uniqueSlug('renamed');
