@@ -1,6 +1,13 @@
 import { expect, test } from './fixtures';
 import { UNKNOWN_UUID } from './helpers/constants';
-import { createWebsite, deleteWebsite, uniqueDomain, uniqueName } from './helpers/entities';
+import {
+  createTeam,
+  createWebsite,
+  deleteTeam,
+  deleteWebsite,
+  uniqueDomain,
+  uniqueName,
+} from './helpers/entities';
 
 test.describe('Teams', () => {
   test.describe.configure({ mode: 'serial' });
@@ -203,4 +210,29 @@ test.describe('Teams', () => {
 
     teamId = '';
   });
+});
+
+test('GET /api/teams/{teamId}/users is limited to the owner and team members', async ({
+  user,
+  viewer,
+  seed,
+}) => {
+  // Admins bypass the view check, so the owned team belongs to a regular user.
+  const owned = await createTeam(user);
+
+  try {
+    const owner = await user.get(`/api/teams/${owned.id}/users`);
+    const collaborator = await user.get(`/api/teams/${seed.team.id}/users`);
+    const hostileOwned = await viewer.get(`/api/teams/${owned.id}/users`);
+    const hostileSeeded = await viewer.get(`/api/teams/${seed.team.id}/users`);
+
+    expect(owner.status).toBe(200);
+    expect(owner.body.data.map((m: any) => m.userId)).toContain(seed.user.id);
+    expect(collaborator.status).toBe(200);
+    expect(collaborator.body.data.map((m: any) => m.userId)).toContain(seed.user.id);
+    expect(hostileOwned.status).toBe(401);
+    expect(hostileSeeded.status).toBe(401);
+  } finally {
+    await deleteTeam(user, owned.id);
+  }
 });
