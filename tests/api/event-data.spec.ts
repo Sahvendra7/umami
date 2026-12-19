@@ -1,5 +1,6 @@
 import { expect, test } from './fixtures';
 import { dateRange, TIMEZONE } from './helpers/dates';
+import { createWebsite, deleteWebsite } from './helpers/entities';
 
 /**
  * Seeded event data on `seed.website` (see seed/dataset.ts):
@@ -73,6 +74,33 @@ test.describe('Event data', () => {
     expect(shared.status).toBe(200);
     expect(denied.status).toBe(401);
     expect(missingRange.status).toBe(400);
+  });
+
+  test('GET /api/websites/{websiteId}/event-data is limited to the owner and team members', async ({
+    admin,
+    user,
+    viewer,
+    seed,
+  }) => {
+    const teamWebsite = await createWebsite(admin, { teamId: seed.team.id });
+
+    try {
+      const params = dateRange(seed);
+      const owned = `/api/websites/${seed.website2.id}/event-data`;
+      const team = `/api/websites/${teamWebsite.id}/event-data`;
+
+      const owner = await user.get(owned, { params });
+      const collaborator = await user.get(team, { params });
+      const hostileOwned = await viewer.get(owned, { params });
+      const hostileTeam = await viewer.get(team, { params });
+
+      expect(owner.status).toBe(200);
+      expect(collaborator.status).toBe(200);
+      expect(hostileOwned.status).toBe(401);
+      expect(hostileTeam.status).toBe(401);
+    } finally {
+      await deleteWebsite(admin, teamWebsite.id);
+    }
   });
 
   test('GET /api/websites/{websiteId}/event-data/{eventId} returns the raw rows of one event', async ({
