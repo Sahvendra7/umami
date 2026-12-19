@@ -1,7 +1,14 @@
 import { expect, test } from './fixtures';
 import { login } from './helpers/auth';
 import { UNKNOWN_UUID } from './helpers/constants';
-import { uniqueName } from './helpers/entities';
+import {
+  assertStatus,
+  createTeam,
+  createUser,
+  deleteTeam,
+  deleteUser,
+  uniqueName,
+} from './helpers/entities';
 
 test.describe('Users', () => {
   test.describe.configure({ mode: 'serial' });
@@ -127,6 +134,51 @@ test.describe('Users', () => {
     expect(self.status).toBe(200);
     expect(self.body.data.map((w: any) => w.id)).toContain(seed.website2.id);
     expect(denied.status).toBe(401);
+  });
+
+  test('GET /api/users/{userId}/websites is denied to teammates and unrelated users', async ({
+    admin,
+    api,
+    user,
+    viewer,
+    seed,
+  }) => {
+    // A throwaway team and teammate, so the seeded team stays untouched.
+    const teammate = await createUser(admin);
+    let teamId = '';
+
+    try {
+      teamId = (await createTeam(admin)).id;
+
+      for (const memberId of [seed.user.id, teammate.id]) {
+        const added = await admin.post(`/api/teams/${teamId}/users`, {
+          userId: memberId,
+          role: 'team-member',
+        });
+        assertStatus(added, 200, 'add team member');
+      }
+
+      const collaborator = api.bearer(await login(api, teammate));
+      const path = `/api/users/${seed.user.id}/websites`;
+
+      const owner = await user.get(path);
+      const teamDenied = await collaborator.get(path);
+      const teamDeniedWithTeams = await collaborator.get(path, {
+        params: { includeTeams: 'true' },
+      });
+      const hostileDenied = await viewer.get(path);
+
+      expect(owner.status).toBe(200);
+      expect(owner.body.data.map((w: any) => w.id)).toContain(seed.website2.id);
+      expect(teamDenied.status).toBe(401);
+      expect(teamDeniedWithTeams.status).toBe(401);
+      expect(hostileDenied.status).toBe(401);
+    } finally {
+      if (teamId) {
+        await deleteTeam(admin, teamId);
+      }
+      await deleteUser(admin, teammate.id);
+    }
   });
 
   test('GET /api/users/{userId}/teams lists a user teams', async ({
