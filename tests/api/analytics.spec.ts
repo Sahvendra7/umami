@@ -456,6 +456,34 @@ test.describe('Analytics', () => {
     expect(denied.status).toBe(401);
   });
 
+  test('GET /api/websites/{websiteId}/breakdown is limited to the owner and team members', async ({
+    admin,
+    user,
+    viewer,
+    seed,
+  }) => {
+    const teamWebsite = await createWebsite(admin, { teamId: seed.team.id });
+
+    try {
+      // Admins bypass the view check, so the owned website is the regular user's.
+      const ownedPath = `/api/websites/${seed.website2.id}/breakdown`;
+      const teamPath = `/api/websites/${teamWebsite.id}/breakdown`;
+      const params = dateRange(seed, { fields: JSON.stringify(['path']) });
+
+      const owner = await user.get(ownedPath, { params });
+      const collaborator = await user.get(teamPath, { params });
+      const hostileOwned = await viewer.get(ownedPath, { params });
+      const hostileTeam = await viewer.get(teamPath, { params });
+
+      expect(owner.status).toBe(200);
+      expect(collaborator.status).toBe(200);
+      expect(hostileOwned.status).toBe(401);
+      expect(hostileTeam.status).toBe(401);
+    } finally {
+      await deleteWebsite(admin, teamWebsite.id);
+    }
+  });
+
   test('GET /api/realtime/{websiteId} returns realtime activity', async ({
     admin,
     share,
