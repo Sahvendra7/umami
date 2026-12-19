@@ -1,5 +1,12 @@
 import { expect, test } from './fixtures';
 import { dateRange, TIMEZONE } from './helpers/dates';
+import {
+  assertStatus,
+  createTeam,
+  createWebsite,
+  deleteTeam,
+  deleteWebsite,
+} from './helpers/entities';
 
 /**
  * Seeded event data on `seed.website` (see seed/dataset.ts):
@@ -361,6 +368,50 @@ test.describe('Event data', () => {
     expect(shared.status).toBe(200);
     expect(denied.status).toBe(401);
     expect(missingEvent.status).toBe(400);
+  });
+
+  test('GET /api/websites/{websiteId}/event-data-pivot is limited to the owner and team members', async ({
+    admin,
+    user,
+    viewer,
+    seed,
+  }) => {
+    const params = dateRange(seed, { eventName: 'purchase' });
+    // `user` owns website2 outright; on the team website below it is only a team member.
+    const ownedPath = `/api/websites/${seed.website2.id}/event-data-pivot`;
+    let teamId = '';
+    let teamWebsiteId = '';
+
+    try {
+      teamId = (await createTeam(admin)).id;
+      assertStatus(
+        await admin.post(`/api/teams/${teamId}/users`, {
+          userId: seed.user.id,
+          role: 'team-member',
+        }),
+        200,
+        'add team member',
+      );
+      teamWebsiteId = (await createWebsite(admin, { teamId })).id;
+      const teamPath = `/api/websites/${teamWebsiteId}/event-data-pivot`;
+
+      const owner = await user.get(ownedPath, { params });
+      const collaborator = await user.get(teamPath, { params });
+      const hostileOwned = await viewer.get(ownedPath, { params });
+      const hostileTeam = await viewer.get(teamPath, { params });
+
+      expect(owner.status).toBe(200);
+      expect(collaborator.status).toBe(200);
+      expect(hostileOwned.status).toBe(401);
+      expect(hostileTeam.status).toBe(401);
+    } finally {
+      if (teamWebsiteId) {
+        await deleteWebsite(admin, teamWebsiteId);
+      }
+      if (teamId) {
+        await deleteTeam(admin, teamId);
+      }
+    }
   });
 
   test('GET /api/websites/{websiteId}/event-data-pivot/array-series expands array properties over time', async ({
