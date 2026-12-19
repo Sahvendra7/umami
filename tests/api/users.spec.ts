@@ -72,6 +72,22 @@ test.describe('Users', () => {
     expect(denied.status).toBe(401);
   });
 
+  test('GET /api/users/{userId} denies teammates and unrelated users', async ({
+    user,
+    viewer,
+    seed,
+  }) => {
+    const owner = await user.get(`/api/users/${seed.user.id}`);
+    // `user` is a member of the admin's team, which grants no access to the admin's account.
+    const collaborator = await user.get(`/api/users/${seed.admin.id}`);
+    const hostile = await viewer.get(`/api/users/${seed.user.id}`);
+
+    expect(owner.status).toBe(200);
+    expect(owner.body).toMatchObject({ id: seed.user.id });
+    expect(collaborator.status).toBe(401);
+    expect(hostile.status).toBe(401);
+  });
+
   test('POST /api/users/{userId} lets admins update role, username and password', async ({
     admin,
     api,
