@@ -1,6 +1,16 @@
 import { expect, test } from './fixtures';
+import { login } from './helpers/auth';
 import { UNKNOWN_UUID } from './helpers/constants';
-import { createWebsite, deleteWebsite, uniqueDomain, uniqueName } from './helpers/entities';
+import {
+  createTeam,
+  createUser,
+  createWebsite,
+  deleteTeam,
+  deleteUser,
+  deleteWebsite,
+  uniqueDomain,
+  uniqueName,
+} from './helpers/entities';
 
 test.describe('Teams', () => {
   test.describe.configure({ mode: 'serial' });
@@ -203,4 +213,41 @@ test.describe('Teams', () => {
 
     teamId = '';
   });
+});
+
+test('POST /api/teams/{teamId}/users allows the team owner and denies members and outsiders', async ({
+  api,
+  admin,
+  user,
+  viewer,
+  seed,
+}) => {
+  // A non-admin owner, because global admins bypass the team role check.
+  const owner = await createUser(admin);
+  let teamId = '';
+
+  try {
+    teamId = (await createTeam(admin, { ownerId: owner.id })).id;
+    const ownerClient = api.bearer(await login(api, owner));
+    const path = `/api/teams/${teamId}/users`;
+
+    const joined = await admin.post(path, { userId: seed.user.id, role: 'team-member' });
+    expect(joined.status).toBe(200);
+
+    const body = { userId: seed.viewer.id, role: 'team-member' };
+    const hostile = await viewer.post(path, body);
+    const collaborator = await user.post(path, body);
+    // Succeeding here also shows that neither denied request added the member.
+    const allowed = await ownerClient.post(path, body);
+
+    expect(hostile.status).toBe(401);
+    expect(collaborator.status).toBe(401);
+    expect(allowed.status).toBe(200);
+    expect(allowed.body).toMatchObject({ teamId, userId: seed.viewer.id, role: 'team-member' });
+  } finally {
+    if (teamId) {
+      await deleteTeam(admin, teamId);
+    }
+    await deleteUser(admin, owner.id);
+  }
 });
