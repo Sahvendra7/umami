@@ -1,6 +1,13 @@
 import { expect, test } from './fixtures';
 import { UNKNOWN_UUID } from './helpers/constants';
-import { createWebsite, deleteWebsite, uniqueName } from './helpers/entities';
+import {
+  assertStatus,
+  createTeam,
+  createWebsite,
+  deleteTeam,
+  deleteWebsite,
+  uniqueName,
+} from './helpers/entities';
 
 test.describe('Annotations', () => {
   test.describe.configure({ mode: 'serial' });
@@ -163,5 +170,65 @@ test.describe('Annotations', () => {
     expect(again.status).toBe(404);
 
     annotationId = '';
+  });
+
+  test('GET /api/websites/{websiteId}/annotations/{annotationId} allows the owner and team members only', async ({
+    admin,
+    user,
+    viewer,
+    seed,
+  }) => {
+    // Admins bypass permission checks, so `user` plays both the owner and the collaborator.
+    let teamId = '';
+    let ownedId = '';
+    let teamOwnedId = '';
+
+    const createAnnotation = async (id: string) => {
+      const response = await admin.post(`/api/websites/${id}/annotations`, {
+        date: date.toISOString(),
+        note: uniqueName('note'),
+      });
+
+      return `/api/websites/${id}/annotations/${assertStatus(response, 200, 'create annotation').body.id}`;
+    };
+
+    try {
+      teamId = (await createTeam(admin)).id;
+      assertStatus(
+        await admin.post(`/api/teams/${teamId}/users`, {
+          userId: seed.user.id,
+          role: 'team-member',
+        }),
+        200,
+        'add team member',
+      );
+      ownedId = (await createWebsite(user)).id;
+      teamOwnedId = (await createWebsite(admin, { teamId })).id;
+
+      const ownedPath = await createAnnotation(ownedId);
+      const teamPath = await createAnnotation(teamOwnedId);
+
+      const owner = await user.get(ownedPath);
+      const collaborator = await user.get(teamPath);
+      const hostileOwned = await viewer.get(ownedPath);
+      const hostileTeam = await viewer.get(teamPath);
+
+      expect(owner.status).toBe(200);
+      expect(owner.body).toMatchObject({ websiteId: ownedId });
+      expect(collaborator.status).toBe(200);
+      expect(collaborator.body).toMatchObject({ websiteId: teamOwnedId });
+      expect(hostileOwned.status).toBe(401);
+      expect(hostileTeam.status).toBe(401);
+    } finally {
+      for (const id of [ownedId, teamOwnedId]) {
+        if (id) {
+          await deleteWebsite(admin, id);
+        }
+      }
+
+      if (teamId) {
+        await deleteTeam(admin, teamId);
+      }
+    }
   });
 });
