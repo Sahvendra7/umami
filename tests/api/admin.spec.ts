@@ -388,6 +388,19 @@ test.describe('Admin', () => {
       expect((await apiKey.post(`/api/admin/users/${userId}/2fa`, body)).status).toBe(401);
     });
 
+    test('POST /api/admin/users/{userId}/2fa is denied to an unrelated user', async ({
+      admin,
+      viewer,
+    }) => {
+      // The throwaway account belongs to neither identity; only the admin may set its 2FA requirement.
+      const body = { required: false };
+      const denied = await viewer.post(`/api/admin/users/${userId}/2fa`, body);
+      const allowed = await admin.post(`/api/admin/users/${userId}/2fa`, body);
+
+      expect(denied.status).toBe(401);
+      expect(allowed.status).toBe(200);
+    });
+
     test('POST /api/admin/users/{userId}/2fa toggles the user requirement', async ({
       admin,
       api,
