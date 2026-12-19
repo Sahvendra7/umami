@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { expect, test } from './fixtures';
 import { ENTITY_TYPE, UNKNOWN_UUID } from './helpers/constants';
 import { dateRange } from './helpers/dates';
-import { deletePixel, uniqueName, uniqueSlug } from './helpers/entities';
+import { createPixel, deletePixel, uniqueName, uniqueSlug } from './helpers/entities';
 
 test.describe('Pixels', () => {
   test.describe.configure({ mode: 'serial' });
@@ -10,8 +10,13 @@ test.describe('Pixels', () => {
   let pixelId = '';
   let slug = '';
   let shareId = '';
+  const createdPixelIds: string[] = [];
 
   test.afterAll(async ({ admin }) => {
+    for (const id of createdPixelIds) {
+      await deletePixel(admin, id);
+    }
+
     if (shareId) {
       await admin.del(`/api/share/id/${shareId}`);
     }
@@ -114,6 +119,31 @@ test.describe('Pixels', () => {
     expect(unknown.status).toBe(401);
     expect(adminUnknown.status).toBe(200);
     expect(adminUnknown.body).toBeNull();
+  });
+
+  test('GET /api/pixels/{pixelId} is limited to the owner and team members', async ({
+    admin,
+    user,
+    viewer,
+    seed,
+  }) => {
+    // Admins bypass the view check, so the personal pixel belongs to a regular user.
+    const personal = await createPixel(user);
+    createdPixelIds.push(personal.id);
+    const team = await createPixel(admin, { teamId: seed.team.id });
+    createdPixelIds.push(team.id);
+
+    const owner = await user.get(`/api/pixels/${personal.id}`);
+    const collaborator = await user.get(`/api/pixels/${team.id}`);
+    const hostilePersonal = await viewer.get(`/api/pixels/${personal.id}`);
+    const hostileTeam = await viewer.get(`/api/pixels/${team.id}`);
+
+    expect(owner.status).toBe(200);
+    expect(owner.body).toMatchObject({ id: personal.id, userId: seed.user.id });
+    expect(collaborator.status).toBe(200);
+    expect(collaborator.body).toMatchObject({ id: team.id, teamId: seed.team.id });
+    expect(hostilePersonal.status).toBe(401);
+    expect(hostileTeam.status).toBe(401);
   });
 
   test('POST /api/pixels/{pixelId} updates a pixel', async ({ admin, user, seed }) => {
