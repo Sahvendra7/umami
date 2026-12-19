@@ -1,6 +1,13 @@
 import { expect, test } from './fixtures';
 import { UNKNOWN_UUID } from './helpers/constants';
-import { createWebsite, deleteWebsite, uniqueDomain, uniqueName } from './helpers/entities';
+import {
+  createTeam,
+  createWebsite,
+  deleteTeam,
+  deleteWebsite,
+  uniqueDomain,
+  uniqueName,
+} from './helpers/entities';
 
 test.describe('Teams', () => {
   test.describe.configure({ mode: 'serial' });
@@ -203,4 +210,27 @@ test.describe('Teams', () => {
 
     teamId = '';
   });
+});
+
+test('GET /api/teams/{teamId}/users/{userId} is limited to the team owner', async ({
+  user,
+  viewer,
+  seed,
+}) => {
+  // A non-admin owner, so access comes from the team role rather than the admin bypass.
+  const team = await createTeam(user);
+
+  try {
+    const owner = await user.get(`/api/teams/${team.id}/users/${seed.user.id}`);
+    const hostile = await viewer.get(`/api/teams/${team.id}/users/${seed.user.id}`);
+    // `user` is only a team member of the seeded team.
+    const collaborator = await user.get(`/api/teams/${seed.team.id}/users/${seed.admin.id}`);
+
+    expect(owner.status).toBe(200);
+    expect(owner.body).toMatchObject({ teamId: team.id, userId: seed.user.id, role: 'team-owner' });
+    expect(hostile.status).toBe(401);
+    expect(collaborator.status).toBe(401);
+  } finally {
+    await deleteTeam(user, team.id);
+  }
 });
