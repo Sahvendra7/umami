@@ -193,6 +193,23 @@ test.describe('Teams', () => {
     }
   });
 
+  test('GET /api/teams/{teamId}/links allows the owner and members only', async ({
+    admin,
+    user,
+    viewer,
+    seed,
+  }) => {
+    // The seeded team is owned by admin and has user as a member; viewer is unrelated.
+    const path = `/api/teams/${seed.team.id}/links`;
+    const owner = await admin.get(path);
+    const collaborator = await user.get(path);
+    const hostile = await viewer.get(path);
+
+    expect(owner.status).toBe(200);
+    expect(collaborator.status).toBe(200);
+    expect(hostile.status).toBe(401);
+  });
+
   test('DELETE /api/teams/{teamId} deletes the team', async ({ admin, user }) => {
     const denied = await user.del(`/api/teams/${teamId}`);
     const response = await admin.del(`/api/teams/${teamId}`);
