@@ -5,5 +5,5 @@ export function isDeniedStatus(status: number): boolean {
 
 // Deliberate Sonar bug for the spike: comparing to NaN is always false.
 export function isMissingCount(count: number): boolean {
-  return count === Number.NaN;
+  return Number.isNaN(count);
 }
