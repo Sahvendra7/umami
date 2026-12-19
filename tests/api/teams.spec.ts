@@ -1,6 +1,13 @@
 import { expect, test } from './fixtures';
 import { UNKNOWN_UUID } from './helpers/constants';
-import { createWebsite, deleteWebsite, uniqueDomain, uniqueName } from './helpers/entities';
+import {
+  createTeam,
+  createWebsite,
+  deleteTeam,
+  deleteWebsite,
+  uniqueDomain,
+  uniqueName,
+} from './helpers/entities';
 
 test.describe('Teams', () => {
   test.describe.configure({ mode: 'serial' });
@@ -202,5 +209,36 @@ test.describe('Teams', () => {
     expect(response.body).toEqual({ ok: true });
 
     teamId = '';
+  });
+
+  test('DELETE /api/teams/{teamId} is allowed for the owner only', async ({
+    admin,
+    user,
+    viewer,
+    seed,
+  }) => {
+    const team = await createTeam(admin);
+
+    try {
+      const member = await admin.post(`/api/teams/${team.id}/users`, {
+        userId: seed.user.id,
+        role: 'team-member',
+      });
+      expect(member.status).toBe(200);
+
+      const hostile = await viewer.del(`/api/teams/${team.id}`);
+      const collaborator = await user.del(`/api/teams/${team.id}`);
+      const survived = await admin.get(`/api/teams/${team.id}`);
+
+      expect(hostile.status).toBe(401);
+      expect(collaborator.status).toBe(401);
+      expect(survived.status).toBe(200);
+
+      const owner = await admin.del(`/api/teams/${team.id}`);
+
+      expect(owner.status).toBe(200);
+    } finally {
+      await deleteTeam(admin, team.id);
+    }
   });
 });
