@@ -10,6 +10,7 @@ test.describe('Annotations', () => {
   let websiteId = '';
   let annotationId = '';
   let base = '';
+  const extraWebsiteIds: string[] = [];
 
   test.beforeAll(async ({ admin }) => {
     websiteId = (await createWebsite(admin)).id;
@@ -19,6 +20,10 @@ test.describe('Annotations', () => {
   test.afterAll(async ({ admin }) => {
     if (websiteId) {
       await deleteWebsite(admin, websiteId);
+    }
+
+    for (const id of extraWebsiteIds) {
+      await deleteWebsite(admin, id);
     }
   });
 
@@ -163,5 +168,39 @@ test.describe('Annotations', () => {
     expect(again.status).toBe(404);
 
     annotationId = '';
+  });
+
+  test('DELETE /api/websites/{websiteId}/annotations/{annotationId} is limited to the owner and team members', async ({
+    admin,
+    user,
+    viewer,
+    seed,
+  }) => {
+    // Admins bypass the permission check, so the personal website belongs to a regular user.
+    const personal = await createWebsite(user);
+    extraWebsiteIds.push(personal.id);
+    const team = await createWebsite(admin, { teamId: seed.team.id });
+    extraWebsiteIds.push(team.id);
+
+    const data = { date: date.toISOString(), note: uniqueName('note') };
+    const owned = await user.post(`/api/websites/${personal.id}/annotations`, data);
+    const shared = await admin.post(`/api/websites/${team.id}/annotations`, data);
+
+    expect(owned.status).toBe(200);
+    expect(shared.status).toBe(200);
+
+    const ownedPath = `/api/websites/${personal.id}/annotations/${owned.body.id}`;
+    const sharedPath = `/api/websites/${team.id}/annotations/${shared.body.id}`;
+
+    const hostilePersonal = await viewer.del(ownedPath);
+    const hostileTeam = await viewer.del(sharedPath);
+    // The deletes by the allowed identities only succeed if the denied ones removed nothing.
+    const owner = await user.del(ownedPath);
+    const collaborator = await user.del(sharedPath);
+
+    expect(hostilePersonal.status).toBe(401);
+    expect(hostileTeam.status).toBe(401);
+    expect(owner.status).toBe(200);
+    expect(collaborator.status).toBe(200);
   });
 });
