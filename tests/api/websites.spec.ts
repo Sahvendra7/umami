@@ -4,6 +4,7 @@ import { UNKNOWN_UUID } from './helpers/constants';
 import { dateRange } from './helpers/dates';
 import {
   createTeam,
+  createWebsite,
   deleteTeam,
   deleteWebsite,
   uniqueDomain,
@@ -126,6 +127,31 @@ test.describe('Websites', () => {
     expect(shared.body.id).toBe(seed.website.id);
     expect(anonymous.status).toBe(401);
     expect(denied.status).toBe(401);
+  });
+
+  test('GET /api/websites/{websiteId}/attribution is limited to the owner and team members', async ({
+    admin,
+    user,
+    viewer,
+    seed,
+  }) => {
+    // `user` owns website2 and is only a member of the seeded team that holds `shared`.
+    const shared = await createWebsite(admin, { teamId: seed.team.id });
+    const params = dateRange(seed, { model: 'first-click', type: 'path', step: '/pricing' });
+    const ownedPath = `/api/websites/${seed.website2.id}/attribution`;
+    const sharedPath = `/api/websites/${shared.id}/attribution`;
+
+    const owner = await user.get(ownedPath, { params });
+    const collaborator = await user.get(sharedPath, { params });
+    const hostileOwned = await viewer.get(ownedPath, { params });
+    const hostileShared = await viewer.get(sharedPath, { params });
+
+    await deleteWebsite(admin, shared.id);
+
+    expect(owner.status).toBe(200);
+    expect(collaborator.status).toBe(200);
+    expect(hostileOwned.status).toBe(401);
+    expect(hostileShared.status).toBe(401);
   });
 
   test('POST /api/websites/{websiteId} updates name and domain', async ({ admin, user }) => {
