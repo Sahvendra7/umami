@@ -421,6 +421,18 @@ test.describe('Admin', () => {
       expect(after.body).toMatchObject({ isRequired: false, requiredReason: null });
     });
 
+    test('DELETE /api/admin/users/{userId}/2fa is denied to an unrelated user', async ({
+      admin,
+      viewer,
+    }) => {
+      // The throwaway account belongs to neither identity; only the admin may reset its 2FA state.
+      const denied = await viewer.del(`/api/admin/users/${userId}/2fa`);
+      const allowed = await admin.del(`/api/admin/users/${userId}/2fa`);
+
+      expect(denied.status).toBe(401);
+      expect(allowed.status).toBe(200);
+    });
+
     test('DELETE /api/admin/users/{userId}/2fa resets the user 2FA state', async ({
       admin,
       api,
