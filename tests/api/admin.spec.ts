@@ -383,6 +383,22 @@ test.describe('Admin', () => {
       expect(allowed.body).toEqual({ isEnabled: expect.any(Boolean) });
     });
 
+    test('GET /api/admin/users/{userId}/2fa checks the role before looking up the user', async ({
+      admin,
+      viewer,
+      seed,
+    }) => {
+      // A real account and a missing one must be refused alike, so existence is not observable.
+      const existing = await viewer.get(`/api/admin/users/${seed.admin.id}/2fa`);
+      const missing = await viewer.get(`/api/admin/users/${UNKNOWN_UUID}/2fa`);
+      const allowed = await admin.get(`/api/admin/users/${seed.admin.id}/2fa`);
+
+      expect(existing.status).toBe(401);
+      expect(missing.status).toBe(401);
+      expect(missing.body).toEqual(existing.body);
+      expect(allowed.status).toBe(200);
+    });
+
     test('POST /api/admin/users/{userId}/2fa validates the body', async ({ admin }) => {
       const stringValue = await admin.post(`/api/admin/users/${userId}/2fa`, { required: 'true' });
       const missing = await admin.post(`/api/admin/users/${userId}/2fa`, {});
