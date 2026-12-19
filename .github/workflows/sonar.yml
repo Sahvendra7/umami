@@ -35,7 +35,7 @@ jobs:
 
       # Unit tests with coverage, so Sonar can score new-code coverage on src/ changes.
       - name: Unit tests with lcov coverage
-        run: pnpm exec vitest run --coverage.enabled --coverage.provider=v8 --coverage.reporter=lcov --coverage.include='src/**' --coverage.reportOnFailure
+        run: pnpm exec vitest run --coverage.enabled --coverage.provider=v8 --coverage.reporter=lcov --coverage.include='src/**' --coverage.exclude='src/generated/**' --coverage.exclude='src/**/*.test.{ts,tsx}' --coverage.reportOnFailure
         env:
           TZ: UTC
 
