@@ -251,6 +251,34 @@ test.describe('Teams', () => {
     }
   });
 
+  test('GET /api/teams/{teamId}/boards is limited to the owner and team members', async ({
+    admin,
+    user,
+    viewer,
+    seed,
+  }) => {
+    // Admins bypass the view check, so the owned team belongs to a regular user.
+    const owned = await user.post('/api/teams', { name: uniqueName('owned-team') });
+
+    expect(owned.status).toBe(200);
+
+    const ownedId = owned.body[0].id;
+
+    try {
+      const owner = await user.get(`/api/teams/${ownedId}/boards`);
+      const collaborator = await user.get(`/api/teams/${seed.team.id}/boards`);
+      const hostileOwned = await viewer.get(`/api/teams/${ownedId}/boards`);
+      const hostileSeeded = await viewer.get(`/api/teams/${seed.team.id}/boards`);
+
+      expect(owner.status).toBe(200);
+      expect(collaborator.status).toBe(200);
+      expect(hostileOwned.status).toBe(401);
+      expect(hostileSeeded.status).toBe(401);
+    } finally {
+      await admin.del(`/api/teams/${ownedId}`);
+    }
+  });
+
   test('DELETE /api/teams/{teamId} deletes the team', async ({ admin, user }) => {
     const denied = await user.del(`/api/teams/${teamId}`);
     const response = await admin.del(`/api/teams/${teamId}`);
