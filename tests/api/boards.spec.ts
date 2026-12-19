@@ -290,6 +290,53 @@ test.describe('Boards', () => {
     expect(denied.status).toBe(401);
   });
 
+  test('GET /api/boards/{boardId}/shares is limited to the owner and team members', async ({
+    admin,
+    user,
+    viewer,
+    seed,
+  }) => {
+    // Admins bypass the view check, so the personal board belongs to a regular user.
+    const personal = await user.post('/api/boards', {
+      type: 'mixed',
+      name: uniqueName('owned-board'),
+      description: '',
+    });
+    createdBoardIds.push(personal.body?.id ?? '');
+    const team = await admin.post('/api/boards', {
+      type: 'mixed',
+      name: uniqueName('shared-board'),
+      description: '',
+      teamId: seed.team.id,
+    });
+    createdBoardIds.push(team.body?.id ?? '');
+
+    expect(personal.status).toBe(200);
+    expect(team.status).toBe(200);
+
+    const personalShare = await user.post(`/api/boards/${personal.body.id}/shares`, {
+      name: uniqueName('share'),
+    });
+    const teamShare = await admin.post(`/api/boards/${team.body.id}/shares`, {
+      name: uniqueName('share'),
+    });
+
+    expect(personalShare.status).toBe(200);
+    expect(teamShare.status).toBe(200);
+
+    const owner = await user.get(`/api/boards/${personal.body.id}/shares`);
+    const collaborator = await user.get(`/api/boards/${team.body.id}/shares`);
+    const hostilePersonal = await viewer.get(`/api/boards/${personal.body.id}/shares`);
+    const hostileTeam = await viewer.get(`/api/boards/${team.body.id}/shares`);
+
+    expect(owner.status).toBe(200);
+    expect(owner.body.data.map((s: any) => s.id)).toContain(personalShare.body.id);
+    expect(collaborator.status).toBe(200);
+    expect(collaborator.body.data.map((s: any) => s.id)).toContain(teamShare.body.id);
+    expect(hostilePersonal.status).toBe(401);
+    expect(hostileTeam.status).toBe(401);
+  });
+
   test('DELETE /api/boards/{boardId} deletes a board', async ({ admin, user, viewer }) => {
     const denied = await viewer.del(`/api/boards/${boardId}`);
     const notOwner = await user.del(`/api/boards/${boardId}`);
