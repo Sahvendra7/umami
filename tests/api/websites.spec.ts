@@ -4,6 +4,7 @@ import { UNKNOWN_UUID } from './helpers/constants';
 import { dateRange } from './helpers/dates';
 import {
   createTeam,
+  createWebsite,
   deleteTeam,
   deleteWebsite,
   uniqueDomain,
@@ -216,6 +217,30 @@ test.describe('Websites', () => {
     );
     expect(shared.status).toBe(200);
     expect(denied.status).toBe(401);
+  });
+
+  test('GET /api/websites/{websiteId}/daterange is limited to the owner and team members', async ({
+    admin,
+    user,
+    viewer,
+    seed,
+  }) => {
+    // `user` owns website2 and is a team member; admin would bypass both permission checks.
+    const teamWebsite = await createWebsite(admin, { teamId: seed.team.id });
+
+    try {
+      const owner = await user.get(`/api/websites/${seed.website2.id}/daterange`);
+      const collaborator = await user.get(`/api/websites/${teamWebsite.id}/daterange`);
+      const hostileOwned = await viewer.get(`/api/websites/${seed.website2.id}/daterange`);
+      const hostileTeam = await viewer.get(`/api/websites/${teamWebsite.id}/daterange`);
+
+      expect(owner.status).toBe(200);
+      expect(collaborator.status).toBe(200);
+      expect(hostileOwned.status).toBe(401);
+      expect(hostileTeam.status).toBe(401);
+    } finally {
+      await deleteWebsite(admin, teamWebsite.id);
+    }
   });
 
   test('GET /api/websites/{websiteId}/export returns a zip archive', async ({
