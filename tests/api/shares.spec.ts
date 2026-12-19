@@ -12,6 +12,7 @@ test.describe('Shares', () => {
   let websiteShareId = '';
   let gatedShareId = '';
   let gatedSlug = '';
+  const extraWebsiteIds: string[] = [];
 
   test.beforeAll(async ({ admin }) => {
     websiteId = (await createWebsite(admin)).id;
@@ -24,8 +25,10 @@ test.describe('Shares', () => {
       }
     }
 
-    if (websiteId) {
-      await deleteWebsite(admin, websiteId);
+    for (const id of [websiteId, ...extraWebsiteIds]) {
+      if (id) {
+        await deleteWebsite(admin, id);
+      }
     }
   });
 
@@ -270,5 +273,48 @@ test.describe('Shares', () => {
     expect(gone.status).toBe(404);
 
     shareId = '';
+  });
+
+  test('DELETE /api/share/id/{shareId} is limited to the owner and team members', async ({
+    admin,
+    user,
+    viewer,
+    seed,
+  }) => {
+    // Admins bypass the delete check, so the personal website belongs to a regular user.
+    const personal = await createWebsite(user);
+    extraWebsiteIds.push(personal.id);
+    const team = await createWebsite(admin, { teamId: seed.team.id });
+    extraWebsiteIds.push(team.id);
+
+    const owned = await user.post(`/api/websites/${personal.id}/shares`, {
+      name: uniqueName('owned-share'),
+    });
+    const shared = await admin.post(`/api/websites/${team.id}/shares`, {
+      name: uniqueName('team-share'),
+    });
+    expect(owned.status).toBe(200);
+    expect(shared.status).toBe(200);
+
+    const hostilePersonal = await viewer.del(`/api/share/id/${owned.body.id}`);
+    const hostileTeam = await viewer.del(`/api/share/id/${shared.body.id}`);
+    expect(hostilePersonal.status).toBe(401);
+    expect(hostileTeam.status).toBe(401);
+
+    // `viewer` is rejected on its role alone, so also try a regular user against
+    // another identity's share to exercise the ownership check.
+    const foreign = await admin.post(`/api/websites/${websiteId}/shares`, {
+      name: uniqueName('foreign-share'),
+    });
+    expect(foreign.status).toBe(200);
+    const hostileUser = await user.del(`/api/share/id/${foreign.body.id}`);
+    expect(hostileUser.status).toBe(401);
+    expect((await admin.del(`/api/share/id/${foreign.body.id}`)).status).toBe(200);
+
+    // A 200 here also shows the denied calls left both shares in place.
+    const owner = await user.del(`/api/share/id/${owned.body.id}`);
+    const collaborator = await user.del(`/api/share/id/${shared.body.id}`);
+    expect(owner.status).toBe(200);
+    expect(collaborator.status).toBe(200);
   });
 });
