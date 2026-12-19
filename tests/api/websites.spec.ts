@@ -4,6 +4,7 @@ import { UNKNOWN_UUID } from './helpers/constants';
 import { dateRange } from './helpers/dates';
 import {
   createTeam,
+  createWebsite,
   deleteTeam,
   deleteWebsite,
   uniqueDomain,
@@ -17,13 +18,14 @@ test.describe('Websites', () => {
   let teamId = '';
   let websiteId = '';
   let teamWebsiteId = '';
+  let seedTeamWebsiteId = '';
 
   test.beforeAll(async ({ admin }) => {
     teamId = (await createTeam(admin)).id;
   });
 
   test.afterAll(async ({ admin }) => {
-    for (const id of [websiteId, teamWebsiteId]) {
+    for (const id of [websiteId, teamWebsiteId, seedTeamWebsiteId]) {
       if (id) {
         await deleteWebsite(admin, id);
       }
@@ -126,6 +128,28 @@ test.describe('Websites', () => {
     expect(shared.body.id).toBe(seed.website.id);
     expect(anonymous.status).toBe(401);
     expect(denied.status).toBe(401);
+  });
+
+  test('GET /api/websites/{websiteId} is limited to the owner and team members', async ({
+    admin,
+    user,
+    viewer,
+    seed,
+  }) => {
+    // Admins bypass the view check, so the owner and team member are a regular user.
+    seedTeamWebsiteId = (await createWebsite(admin, { teamId: seed.team.id })).id;
+
+    const owner = await user.get(`/api/websites/${seed.website2.id}`);
+    const collaborator = await user.get(`/api/websites/${seedTeamWebsiteId}`);
+    const hostilePersonal = await viewer.get(`/api/websites/${seed.website2.id}`);
+    const hostileTeam = await viewer.get(`/api/websites/${seedTeamWebsiteId}`);
+
+    expect(owner.status).toBe(200);
+    expect(owner.body).toMatchObject({ id: seed.website2.id, userId: seed.user.id });
+    expect(collaborator.status).toBe(200);
+    expect(collaborator.body).toMatchObject({ id: seedTeamWebsiteId, teamId: seed.team.id });
+    expect(hostilePersonal.status).toBe(401);
+    expect(hostileTeam.status).toBe(401);
   });
 
   test('POST /api/websites/{websiteId} updates name and domain', async ({ admin, user }) => {
