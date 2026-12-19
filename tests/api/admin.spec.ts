@@ -461,6 +461,26 @@ test.describe('Admin', () => {
       expect(allowed.status).toBe(200);
     });
 
+    test('DELETE /api/admin/users/{userId}/2fa keeps the 2FA state when denied', async ({
+      admin,
+      api,
+      viewer,
+    }) => {
+      // A pending setup gives the denied request a record it must not delete.
+      const initiated = await api.bearer(userToken).post('/api/2fa/setup/initiate');
+
+      expect(initiated.status).toBe(200);
+
+      const denied = await viewer.del(`/api/admin/users/${userId}/2fa`);
+      const allowed = await admin.del(`/api/admin/users/${userId}/2fa`);
+
+      expect(denied.status).toBe(401);
+      expect(denied.body).toMatchObject({ error: { code: 'unauthorized' } });
+      expect(allowed.status).toBe(200);
+      // The admin still finds the record, so the denied request removed nothing.
+      expect(allowed.body.reset.twoFactorAuth).toBe(1);
+    });
+
     test('DELETE /api/admin/users/{userId}/2fa resets the user 2FA state', async ({
       admin,
       api,
