@@ -368,6 +368,21 @@ test.describe('Admin', () => {
       expect(allowed.status).toBe(200);
     });
 
+    test('GET /api/admin/users/{userId}/2fa does not leak another account 2FA state', async ({
+      admin,
+      viewer,
+      seed,
+    }) => {
+      const denied = await viewer.get(`/api/admin/users/${seed.user.id}/2fa`);
+      const allowed = await admin.get(`/api/admin/users/${seed.user.id}/2fa`);
+
+      expect(denied.status).toBe(401);
+      expect(denied.body).toMatchObject({ error: { code: 'unauthorized' } });
+      expect(denied.body).not.toHaveProperty('isEnabled');
+      expect(allowed.status).toBe(200);
+      expect(allowed.body).toEqual({ isEnabled: expect.any(Boolean) });
+    });
+
     test('POST /api/admin/users/{userId}/2fa validates the body', async ({ admin }) => {
       const stringValue = await admin.post(`/api/admin/users/${userId}/2fa`, { required: 'true' });
       const missing = await admin.post(`/api/admin/users/${userId}/2fa`, {});
