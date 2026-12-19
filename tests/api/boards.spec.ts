@@ -152,6 +152,43 @@ test.describe('Boards', () => {
     expect(adminUnknown.body).toBeNull();
   });
 
+  test('GET /api/boards/{boardId} is limited to the owner and team members', async ({
+    admin,
+    user,
+    viewer,
+    seed,
+  }) => {
+    // Admins bypass the view check, so the personal board belongs to a regular user.
+    const personal = await user.post('/api/boards', {
+      type: 'mixed',
+      name: uniqueName('owned-board'),
+      description: '',
+    });
+    createdBoardIds.push(personal.body?.id ?? '');
+    const team = await admin.post('/api/boards', {
+      type: 'mixed',
+      name: uniqueName('shared-board'),
+      description: '',
+      teamId: seed.team.id,
+    });
+    createdBoardIds.push(team.body?.id ?? '');
+
+    expect(personal.status).toBe(200);
+    expect(team.status).toBe(200);
+
+    const owner = await user.get(`/api/boards/${personal.body.id}`);
+    const collaborator = await user.get(`/api/boards/${team.body.id}`);
+    const hostilePersonal = await viewer.get(`/api/boards/${personal.body.id}`);
+    const hostileTeam = await viewer.get(`/api/boards/${team.body.id}`);
+
+    expect(owner.status).toBe(200);
+    expect(owner.body).toMatchObject({ id: personal.body.id, userId: seed.user.id });
+    expect(collaborator.status).toBe(200);
+    expect(collaborator.body).toMatchObject({ id: team.body.id, teamId: seed.team.id });
+    expect(hostilePersonal.status).toBe(401);
+    expect(hostileTeam.status).toBe(401);
+  });
+
   test('POST /api/boards/{boardId} updates a board', async ({ admin, user, viewer, seed }) => {
     const name = uniqueName('renamed');
     const response = await admin.post(`/api/boards/${boardId}`, {
