@@ -3,7 +3,9 @@ import { expect, test } from './fixtures';
 import { UNKNOWN_UUID } from './helpers/constants';
 import { dateRange } from './helpers/dates';
 import {
+  assertStatus,
   createTeam,
+  createWebsite,
   deleteTeam,
   deleteWebsite,
   uniqueDomain,
@@ -289,5 +291,50 @@ test.describe('Websites', () => {
     expect(gone.body).toBeNull();
 
     websiteId = '';
+  });
+
+  test('DELETE /api/websites/{websiteId} allows the owner and team members, not unrelated users', async ({
+    admin,
+    user,
+    viewer,
+    seed,
+  }) => {
+    // `user` owns one website and is only a member of the team that owns the other.
+    const team = await createTeam(admin);
+    let ownedId = '';
+    let sharedId = '';
+
+    try {
+      const member = await admin.post(`/api/teams/${team.id}/users`, {
+        userId: seed.user.id,
+        role: 'team-member',
+      });
+      assertStatus(member, 200, 'add team member');
+
+      ownedId = (await createWebsite(user)).id;
+      sharedId = (await createWebsite(admin, { teamId: team.id })).id;
+
+      for (const id of [ownedId, sharedId]) {
+        const denied = await viewer.del(`/api/websites/${id}`);
+        const kept = await admin.get(`/api/websites/${id}`);
+
+        expect(denied.status).toBe(401);
+        expect(kept.body).toMatchObject({ id });
+      }
+
+      const owner = await user.del(`/api/websites/${ownedId}`);
+      const collaborator = await user.del(`/api/websites/${sharedId}`);
+
+      expect(owner.status).toBe(200);
+      expect(collaborator.status).toBe(200);
+    } finally {
+      for (const id of [ownedId, sharedId]) {
+        if (id) {
+          await deleteWebsite(admin, id);
+        }
+      }
+
+      await deleteTeam(admin, team.id);
+    }
   });
 });
