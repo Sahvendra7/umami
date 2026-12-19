@@ -1,7 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test } from './fixtures';
 import { UNKNOWN_UUID } from './helpers/constants';
-import { createWebsite, deleteWebsite } from './helpers/entities';
+import {
+  assertStatus,
+  createTeam,
+  createWebsite,
+  deleteTeam,
+  deleteWebsite,
+} from './helpers/entities';
 import { PERSONAS } from './seed/dataset';
 
 const persona = PERSONAS[0];
@@ -204,5 +210,41 @@ test.describe('Errors', () => {
     expect(viewOnly.status).toBe(401);
     expect(anonymous.status).toBe(401);
     expect(badId.status).toBe(400);
+  });
+
+  test('GET /api/websites/{websiteId}/errors allows the owner and team members only', async ({
+    admin,
+    user,
+    viewer,
+    seed,
+  }) => {
+    const teamId = (await createTeam(admin)).id;
+    let teamWebsiteId = '';
+
+    try {
+      assertStatus(
+        await admin.post(`/api/teams/${teamId}/users`, {
+          userId: seed.user.id,
+          role: 'team-member',
+        }),
+        200,
+        'add team member',
+      );
+      teamWebsiteId = (await createWebsite(admin, { teamId })).id;
+
+      const path = `/api/websites/${teamWebsiteId}/errors`;
+      const owner = await admin.get(path, { params: range });
+      const collaborator = await user.get(path, { params: range });
+      const hostile = await viewer.get(path, { params: range });
+
+      expect(owner.status).toBe(200);
+      expect(collaborator.status).toBe(200);
+      expect(hostile.status).toBe(401);
+    } finally {
+      if (teamWebsiteId) {
+        await deleteWebsite(admin, teamWebsiteId);
+      }
+      await deleteTeam(admin, teamId);
+    }
   });
 });
