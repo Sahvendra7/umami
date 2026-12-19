@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { expect, test } from './fixtures';
 import { ENTITY_TYPE, UNKNOWN_UUID } from './helpers/constants';
 import { dateRange } from './helpers/dates';
-import { deleteLink, uniqueName, uniqueSlug } from './helpers/entities';
+import { createLink, deleteLink, uniqueName, uniqueSlug } from './helpers/entities';
 
 test.describe('Links', () => {
   test.describe.configure({ mode: 'serial' });
@@ -10,8 +10,13 @@ test.describe('Links', () => {
   let linkId = '';
   let slug = '';
   let shareId = '';
+  const createdLinkIds: string[] = [];
 
   test.afterAll(async ({ admin }) => {
+    for (const id of createdLinkIds) {
+      await deleteLink(admin, id);
+    }
+
     if (shareId) {
       await admin.del(`/api/share/id/${shareId}`);
     }
@@ -189,6 +194,29 @@ test.describe('Links', () => {
 
     expect(resolved.status).toBe(200);
     expect(resolved.body).toMatchObject({ shareType: ENTITY_TYPE.link, linkId, websiteId: linkId });
+  });
+
+  test('GET /api/links/{linkId}/shares is limited to the owner and team members', async ({
+    admin,
+    user,
+    viewer,
+    seed,
+  }) => {
+    // Admins bypass the view check, so the personal link belongs to a regular user.
+    const personal = await createLink(user);
+    createdLinkIds.push(personal.id);
+    const team = await createLink(admin, { teamId: seed.team.id });
+    createdLinkIds.push(team.id);
+
+    const owner = await user.get(`/api/links/${personal.id}/shares`);
+    const collaborator = await user.get(`/api/links/${team.id}/shares`);
+    const hostilePersonal = await viewer.get(`/api/links/${personal.id}/shares`);
+    const hostileTeam = await viewer.get(`/api/links/${team.id}/shares`);
+
+    expect(owner.status).toBe(200);
+    expect(collaborator.status).toBe(200);
+    expect(hostilePersonal.status).toBe(401);
+    expect(hostileTeam.status).toBe(401);
   });
 
   test('GET /api/links/charts returns chart data for accessible links', async ({
