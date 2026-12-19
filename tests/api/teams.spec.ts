@@ -56,6 +56,24 @@ test.describe('Teams', () => {
     accessCode = response.body.accessCode;
   });
 
+  test('GET /api/teams/{teamId} allows the owner and members and denies outsiders', async ({
+    admin,
+    user,
+    viewer,
+    seed,
+  }) => {
+    // The seeded team is owned by admin, has user as a member and excludes viewer.
+    const owner = await admin.get(`/api/teams/${seed.team.id}`);
+    const collaborator = await user.get(`/api/teams/${seed.team.id}`);
+    const hostile = await viewer.get(`/api/teams/${seed.team.id}`);
+
+    expect(owner.status).toBe(200);
+    expect(owner.body).toMatchObject({ id: seed.team.id });
+    expect(collaborator.status).toBe(200);
+    expect(collaborator.body).toMatchObject({ id: seed.team.id });
+    expect(hostile.status).toBe(401);
+  });
+
   test('POST /api/teams/{teamId} updates the team', async ({ admin, user }) => {
     const name = uniqueName('renamed');
     const newCode = `team_${uniqueName('code')}`;
