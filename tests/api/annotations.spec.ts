@@ -164,4 +164,50 @@ test.describe('Annotations', () => {
 
     annotationId = '';
   });
+
+  test('POST /api/websites/{websiteId}/annotations/{annotationId} is limited to the owner and team members', async ({
+    admin,
+    user,
+    viewer,
+    seed,
+  }) => {
+    const teamWebsiteId = (await createWebsite(admin, { teamId: seed.team.id })).id;
+    let ownedPath = '';
+
+    try {
+      const body = { date: date.toISOString(), note: uniqueName('original') };
+      const owned = await user.post(`/api/websites/${seed.website2.id}/annotations`, body);
+
+      expect(owned.status).toBe(200);
+      ownedPath = `/api/websites/${seed.website2.id}/annotations/${owned.body.id}`;
+
+      const team = await admin.post(`/api/websites/${teamWebsiteId}/annotations`, body);
+
+      expect(team.status).toBe(200);
+      const teamPath = `/api/websites/${teamWebsiteId}/annotations/${team.body.id}`;
+
+      const change = { ...body, note: uniqueName('changed') };
+      const hostileOwned = await viewer.post(ownedPath, change);
+      const hostileTeam = await viewer.post(teamPath, change);
+      const untouchedOwned = await user.get(ownedPath);
+      const untouchedTeam = await admin.get(teamPath);
+      const owner = await user.post(ownedPath, change);
+      const collaborator = await user.post(teamPath, change);
+
+      expect(hostileOwned.status).toBe(401);
+      expect(hostileTeam.status).toBe(401);
+      expect(untouchedOwned.body.note).toBe(body.note);
+      expect(untouchedTeam.body.note).toBe(body.note);
+      expect(owner.status).toBe(200);
+      expect(owner.body.note).toBe(change.note);
+      expect(collaborator.status).toBe(200);
+      expect(collaborator.body.note).toBe(change.note);
+    } finally {
+      if (ownedPath) {
+        await user.del(ownedPath);
+      }
+
+      await deleteWebsite(admin, teamWebsiteId);
+    }
+  });
 });
