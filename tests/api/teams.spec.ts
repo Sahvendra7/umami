@@ -1,6 +1,16 @@
 import { expect, test } from './fixtures';
 import { UNKNOWN_UUID } from './helpers/constants';
-import { createWebsite, deleteWebsite, uniqueDomain, uniqueName } from './helpers/entities';
+import {
+  assertStatus,
+  createTeam,
+  createUser,
+  createWebsite,
+  deleteTeam,
+  deleteUser,
+  deleteWebsite,
+  uniqueDomain,
+  uniqueName,
+} from './helpers/entities';
 
 test.describe('Teams', () => {
   test.describe.configure({ mode: 'serial' });
@@ -138,6 +148,36 @@ test.describe('Teams', () => {
     expect(response.status).toBe(200);
     expect(response.body).toEqual({ ok: true });
     expect(again.status).toBe(400);
+  });
+
+  test('DELETE /api/teams/{teamId}/users/{userId} denies an outsider', async ({
+    admin,
+    user,
+    viewer,
+  }) => {
+    // `user` owns this team without the global admin bypass; `viewer` is not in it.
+    const team = await createTeam(user);
+    const member = await createUser(admin);
+    const path = `/api/teams/${team.id}/users/${member.id}`;
+
+    try {
+      assertStatus(
+        await user.post(`/api/teams/${team.id}/users`, { userId: member.id, role: 'team-member' }),
+        200,
+        'add team member',
+      );
+
+      const denied = await viewer.del(path);
+      const response = await user.del(path);
+
+      expect(denied.status).toBe(401);
+      // Succeeds only if the denied request left the membership in place.
+      expect(response.status).toBe(200);
+      expect(response.body).toEqual({ ok: true });
+    } finally {
+      await deleteTeam(user, team.id);
+      await deleteUser(admin, member.id);
+    }
   });
 
   test('POST /api/teams/{teamId}/users adds a member', async ({ admin, user, seed }) => {
