@@ -343,6 +343,18 @@ test.describe('Admin', () => {
       expect((await apiKey.get(`/api/admin/users/${userId}/2fa`)).status).toBe(401);
     });
 
+    test('GET /api/admin/users/{userId}/2fa is denied to an unrelated user', async ({
+      admin,
+      viewer,
+    }) => {
+      // The throwaway account belongs to neither identity; only the admin may read its 2FA state.
+      const denied = await viewer.get(`/api/admin/users/${userId}/2fa`);
+      const allowed = await admin.get(`/api/admin/users/${userId}/2fa`);
+
+      expect(denied.status).toBe(401);
+      expect(allowed.status).toBe(200);
+    });
+
     test('POST /api/admin/users/{userId}/2fa validates the body', async ({ admin }) => {
       const stringValue = await admin.post(`/api/admin/users/${userId}/2fa`, { required: 'true' });
       const missing = await admin.post(`/api/admin/users/${userId}/2fa`, {});
