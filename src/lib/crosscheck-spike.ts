@@ -2,3 +2,8 @@
 export function isDeniedStatus(status: number): boolean {
   return status === 401 || status === 403 || status === 404;
 }
+
+// Deliberate Sonar bug for the spike: comparing to NaN is always false.
+export function isMissingCount(count: number): boolean {
+  return count === Number.NaN;
+}
