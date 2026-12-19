@@ -205,4 +205,31 @@ test.describe('Errors', () => {
     expect(anonymous.status).toBe(401);
     expect(badId.status).toBe(400);
   });
+
+  test('GET /api/websites/{websiteId}/errors/values allows owner and team member only', async ({
+    admin,
+    user,
+    viewer,
+    seed,
+  }) => {
+    const params = { ...range, type: 'urlPath' };
+    const teamWebsiteId = (await createWebsite(admin, { teamId: seed.team.id })).id;
+
+    try {
+      const owned = `/api/websites/${seed.website2.id}/errors/values`;
+      const teamOwned = `/api/websites/${teamWebsiteId}/errors/values`;
+
+      const owner = await user.get(owned, { params });
+      const collaborator = await user.get(teamOwned, { params });
+      const hostileOwned = await viewer.get(owned, { params });
+      const hostileTeam = await viewer.get(teamOwned, { params });
+
+      expect(owner.status).toBe(200);
+      expect(collaborator.status).toBe(200);
+      expect(hostileOwned.status).toBe(401);
+      expect(hostileTeam.status).toBe(401);
+    } finally {
+      await deleteWebsite(admin, teamWebsiteId);
+    }
+  });
 });
