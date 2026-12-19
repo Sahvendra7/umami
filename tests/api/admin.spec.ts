@@ -278,6 +278,19 @@ test.describe('Admin', () => {
       expect((await apiKey.post(`/api/admin/teams/${teamId}/2fa`, body)).status).toBe(401);
     });
 
+    test('POST /api/admin/teams/{teamId}/2fa is denied to an unrelated user', async ({
+      admin,
+      viewer,
+    }) => {
+      // The admin owns the throwaway team and the viewer is not a member of it.
+      const body = { required: false };
+      const denied = await viewer.post(`/api/admin/teams/${teamId}/2fa`, body);
+      const allowed = await admin.post(`/api/admin/teams/${teamId}/2fa`, body);
+
+      expect(denied.status).toBe(401);
+      expect(allowed.status).toBe(200);
+    });
+
     test('POST /api/admin/teams/{teamId}/2fa toggles the team requirement', async ({ admin }) => {
       const enabled = await admin.post(`/api/admin/teams/${teamId}/2fa`, { required: true });
 
