@@ -17,7 +17,30 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0 # Sonar needs full history for new-code detection and blame
+
+      # Same toolchain as ci.yml (which only runs on the upstream repository).
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.3.4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: "pnpm"
+      - run: pnpm install --frozen-lockfile
+      - name: Generate Prisma client (no database needed)
+        run: pnpm generate:db:client
+        env:
+          DATABASE_URL: postgresql://unused:unused@localhost:5432/unused
+      - run: pnpm build:packages
+
+      # Unit tests with coverage, so Sonar can score new-code coverage on src/ changes.
+      - name: Unit tests with lcov coverage
+        run: pnpm exec vitest run --coverage.enabled --coverage.provider=v8 --coverage.reporter=lcov --coverage.include='src/**' --coverage.reportOnFailure
+        env:
+          TZ: UTC
+
       - name: SonarQube Cloud scan
+        if: ${{ !cancelled() }}
         uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
