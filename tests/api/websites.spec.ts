@@ -1033,6 +1033,72 @@ test.describe('Websites', () => {
     }
   });
 
+  test('GET /api/websites/{websiteId}/sessions/{sessionId}/properties is limited to the owner and team members', async ({
+    admin,
+    api,
+    user,
+    viewer,
+    seed,
+  }) => {
+    test.skip(seed.db === 'clickhouse', 'Session properties requires relational storage');
+
+    const ownedWebsite = await createWebsite(user);
+    const teamWebsite = await createWebsite(admin, { teamId: seed.team.id });
+
+    try {
+      const propertiesPath = (websiteId: string, sessionId: string) =>
+        `/api/websites/${websiteId}/sessions/${sessionId}/properties`;
+      const createSession = async (websiteId: string, ip: string) => {
+        const sent = await api.post('/api/send', {
+          type: 'event',
+          payload: {
+            website: websiteId,
+            hostname: 'x.test',
+            url: '/',
+            ip,
+            userAgent: PERSONAS[0].userAgent,
+          },
+        });
+        assertStatus(sent, 200, 'send event');
+
+        let sessionId = '';
+        await expect
+          .poll(
+            async () => {
+              const sessions = await admin.get(`/api/websites/${websiteId}/sessions`, {
+                params: { startAt: Date.now() - 60 * 60 * 1000, endAt: Date.now() },
+              });
+              sessionId = sessions.body?.data?.[0]?.id ?? '';
+              return sessionId;
+            },
+            { timeout: 15_000 },
+          )
+          .not.toBe('');
+
+        return propertiesPath(websiteId, sessionId);
+      };
+
+      const owned = await createSession(ownedWebsite.id, '10.0.9.51');
+      const shared = await createSession(teamWebsite.id, '10.0.9.52');
+
+      const hostileOwned = await viewer.get(owned);
+      const hostileTeam = await viewer.get(shared);
+
+      expect(hostileOwned.status).toBe(401);
+      expect(hostileTeam.status).toBe(401);
+
+      const owner = await user.get(owned);
+      const collaborator = await user.get(shared);
+
+      expect(owner.status).toBe(200);
+      expect(collaborator.status).toBe(200);
+    } finally {
+      for (const { id } of [ownedWebsite, teamWebsite]) {
+        await deleteWebsite(admin, id);
+      }
+    }
+  });
+
   test('GET /api/websites/{websiteId}/sessions/{sessionId} is limited to the owner and team members', async ({
     admin,
     api,
