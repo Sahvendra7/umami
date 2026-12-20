@@ -510,6 +510,92 @@ test.describe('Websites', () => {
     }
   });
 
+  test('POST /api/websites/{websiteId}/funnels/{funnelId} is limited to the owner and team members', async ({
+    admin,
+    user,
+    viewer,
+    seed,
+  }) => {
+    // `user` is a team member; admin would bypass the permission check. Deleting the throwaway
+    // websites also removes the funnels created on them.
+    const ownedWebsite = await createWebsite(user);
+    const teamWebsite = await createWebsite(admin, { teamId: seed.team.id });
+    const adminWebsite = await createWebsite(admin);
+    const otherTeam = await createTeam(admin);
+    const otherTeamWebsite = await createWebsite(admin, { teamId: otherTeam.id });
+
+    try {
+      // The body is validated before the permission check, and a funnel needs two steps.
+      const definition = (window: number) => ({
+        name: uniqueName('funnel'),
+        parameters: {
+          window,
+          steps: [
+            { type: 'path', value: '/' },
+            { type: 'path', value: '/pricing' },
+          ],
+        },
+      });
+      const funnelPath = (websiteId: string, funnelId: string) =>
+        `/api/websites/${websiteId}/funnels/${funnelId}`;
+      const createFunnel = async (websiteId: string) => {
+        const created = definition(60);
+        const response = await admin.post(`/api/websites/${websiteId}/funnels`, created);
+        const { id } = assertStatus(response, 200, 'create funnel').body;
+
+        return { id: id as string, name: created.name, path: funnelPath(websiteId, id) };
+      };
+
+      const owned = await createFunnel(ownedWebsite.id);
+      const shared = await createFunnel(teamWebsite.id);
+      const adminOwned = await createFunnel(adminWebsite.id);
+      const otherTeamOwned = await createFunnel(otherTeamWebsite.id);
+      const update = definition(30);
+
+      const hostileOwned = await viewer.post(owned.path, update);
+      const hostileTeam = await viewer.post(shared.path, update);
+      // `viewer` is rejected for its view-only role alone, so these check ownership and membership.
+      const nonOwner = await user.post(adminOwned.path, update);
+      const nonMember = await user.post(otherTeamOwned.path, update);
+      // Another website's funnel is not reachable through a website the caller owns.
+      const swapped = await user.post(funnelPath(ownedWebsite.id, adminOwned.id), update);
+
+      expect(hostileOwned.status).toBe(401);
+      expect(hostileTeam.status).toBe(401);
+      expect(nonOwner.status).toBe(401);
+      expect(nonMember.status).toBe(401);
+      expect(swapped.status).toBe(404);
+
+      for (const funnel of [owned, shared, adminOwned, otherTeamOwned]) {
+        expect((await admin.get(funnel.path)).body).toMatchObject({
+          name: funnel.name,
+          parameters: { window: 60 },
+        });
+      }
+
+      const owner = await user.post(owned.path, update);
+      const collaborator = await user.post(shared.path, update);
+
+      expect(owner.status).toBe(200);
+      expect(owner.body).toMatchObject({
+        id: owned.id,
+        name: update.name,
+        parameters: { window: 30 },
+      });
+      expect(collaborator.status).toBe(200);
+      expect(collaborator.body).toMatchObject({
+        id: shared.id,
+        name: update.name,
+        parameters: { window: 30 },
+      });
+    } finally {
+      for (const { id } of [ownedWebsite, teamWebsite, adminWebsite, otherTeamWebsite]) {
+        await deleteWebsite(admin, id);
+      }
+      await deleteTeam(admin, otherTeam.id);
+    }
+  });
+
   test('GET /api/websites/{websiteId}/daterange is limited to the owner and team members', async ({
     admin,
     user,
