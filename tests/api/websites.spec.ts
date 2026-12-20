@@ -1459,6 +1459,34 @@ test.describe('Websites', () => {
     expect(website.body.resetAt).toBeTruthy();
   });
 
+  test('POST /api/websites/{websiteId}/reset is limited to the owner and team members', async ({
+    admin,
+    user,
+    viewer,
+    seed,
+  }) => {
+    // `user` owns a throwaway website and is a team member; admin would bypass the permission check.
+    const ownedWebsite = await createWebsite(user);
+    const teamWebsite = await createWebsite(admin, { teamId: seed.team.id });
+
+    try {
+      const resetPath = (id: string) => `/api/websites/${id}/reset`;
+
+      const hostileOwned = await viewer.post(resetPath(ownedWebsite.id));
+      const hostileTeam = await viewer.post(resetPath(teamWebsite.id));
+      const owner = await user.post(resetPath(ownedWebsite.id));
+      const collaborator = await user.post(resetPath(teamWebsite.id));
+
+      expect(hostileOwned.status).toBe(401);
+      expect(hostileTeam.status).toBe(401);
+      expect(owner.status).toBe(200);
+      expect(collaborator.status).toBe(200);
+    } finally {
+      await deleteWebsite(admin, ownedWebsite.id);
+      await deleteWebsite(admin, teamWebsite.id);
+    }
+  });
+
   test('POST /api/websites/{websiteId}/transfer moves a website between owners', async ({
     admin,
     user,
