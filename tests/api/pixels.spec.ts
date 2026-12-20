@@ -11,8 +11,13 @@ test.describe('Pixels', () => {
   let slug = '';
   let shareId = '';
   const createdPixelIds: string[] = [];
+  const createdShareIds: string[] = [];
 
   test.afterAll(async ({ admin }) => {
+    for (const id of createdShareIds) {
+      await admin.del(`/api/share/id/${id}`);
+    }
+
     for (const id of createdPixelIds) {
       await deletePixel(admin, id);
     }
@@ -205,6 +210,44 @@ test.describe('Pixels', () => {
       pixelId,
       websiteId: pixelId,
     });
+  });
+
+  test('GET /api/pixels/{pixelId}/shares is limited to the owner and team members', async ({
+    admin,
+    user,
+    viewer,
+    seed,
+  }) => {
+    // Admins bypass the view check, so the personal pixel belongs to a regular user.
+    const personal = await createPixel(user);
+    createdPixelIds.push(personal.id);
+    const team = await createPixel(admin, { teamId: seed.team.id });
+    createdPixelIds.push(team.id);
+
+    // Give each list an entry, so an allowed response proves the shares are returned.
+    const personalShare = await user.post(`/api/pixels/${personal.id}/shares`, {
+      name: uniqueName('owned-share'),
+    });
+    createdShareIds.push(personalShare.body?.id);
+    const teamShare = await admin.post(`/api/pixels/${team.id}/shares`, {
+      name: uniqueName('team-share'),
+    });
+    createdShareIds.push(teamShare.body?.id);
+
+    expect(personalShare.status).toBe(200);
+    expect(teamShare.status).toBe(200);
+
+    const owner = await user.get(`/api/pixels/${personal.id}/shares`);
+    const collaborator = await user.get(`/api/pixels/${team.id}/shares`);
+    const hostilePersonal = await viewer.get(`/api/pixels/${personal.id}/shares`);
+    const hostileTeam = await viewer.get(`/api/pixels/${team.id}/shares`);
+
+    expect(owner.status).toBe(200);
+    expect(owner.body.data).toMatchObject([{ id: personalShare.body.id, entityId: personal.id }]);
+    expect(collaborator.status).toBe(200);
+    expect(collaborator.body.data).toMatchObject([{ id: teamShare.body.id, entityId: team.id }]);
+    expect(hostilePersonal.status).toBe(401);
+    expect(hostileTeam.status).toBe(401);
   });
 
   test('GET /api/pixels/charts returns chart data for accessible pixels', async ({
