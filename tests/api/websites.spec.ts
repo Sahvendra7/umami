@@ -1232,6 +1232,36 @@ test.describe('Websites', () => {
     }
   });
 
+  test('GET /api/websites/{websiteId}/sessions/{sessionId}/replays is limited to the owner and team members', async ({
+    admin,
+    user,
+    viewer,
+    seed,
+  }) => {
+    // `user` owns website2 and is a team member; admin would bypass both permission checks.
+    const teamWebsite = await createWebsite(admin, { teamId: seed.team.id });
+
+    try {
+      // The route does not look the session up, so any session id reaches the permission check.
+      const replaysPath = (websiteId: string) =>
+        `/api/websites/${websiteId}/sessions/${seed.data.replaySessionId}/replays`;
+      // The query is validated before the permission check.
+      const query = { params: dateRange(seed) };
+
+      const hostileOwned = await viewer.get(replaysPath(seed.website2.id), query);
+      const hostileTeam = await viewer.get(replaysPath(teamWebsite.id), query);
+      const owner = await user.get(replaysPath(seed.website2.id), query);
+      const collaborator = await user.get(replaysPath(teamWebsite.id), query);
+
+      expect(hostileOwned.status).toBe(401);
+      expect(hostileTeam.status).toBe(401);
+      expect(owner.status).toBe(200);
+      expect(collaborator.status).toBe(200);
+    } finally {
+      await deleteWebsite(admin, teamWebsite.id);
+    }
+  });
+
   test('DELETE /api/websites/{websiteId}/sessions/{sessionId} is limited to the owner and team members', async ({
     admin,
     api,
