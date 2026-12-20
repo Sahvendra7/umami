@@ -1,7 +1,7 @@
 import { serializeAnalyticsQuery } from '../../src/lib/analytics-query';
 import { expect, test } from './fixtures';
 import { dateRange } from './helpers/dates';
-import { uniqueName } from './helpers/entities';
+import { createWebsite, deleteWebsite, uniqueName } from './helpers/entities';
 
 const calculations = [
   ['journey', 'journeys', { steps: 3 }],
@@ -128,6 +128,33 @@ for (const [type, parameters] of [
     expect((await admin.get(`${base}/${id}`)).status).toBe(404);
   });
 }
+
+test('GET /api/websites/{websiteId}/funnels is limited to the owner and team members', async ({
+  admin,
+  user,
+  viewer,
+  seed,
+}) => {
+  // `user` owns website2 and is a member of the seeded team.
+  const teamWebsite = await createWebsite(admin, { teamId: seed.team.id });
+
+  try {
+    const owned = `/api/websites/${seed.website2.id}/funnels`;
+    const team = `/api/websites/${teamWebsite.id}/funnels`;
+
+    const owner = await user.get(owned);
+    const collaborator = await user.get(team);
+    const hostileOwned = await viewer.get(owned);
+    const hostileTeam = await viewer.get(team);
+
+    expect(owner.status).toBe(200);
+    expect(collaborator.status).toBe(200);
+    expect(hostileOwned.status).toBe(401);
+    expect(hostileTeam.status).toBe(401);
+  } finally {
+    await deleteWebsite(admin, teamWebsite.id);
+  }
+});
 
 test('performance and UTM datasets reproduce legacy aggregates', async ({
   admin,
