@@ -501,6 +501,32 @@ test.describe('Websites', () => {
     }
   });
 
+  test('GET /api/websites/{websiteId}/recorder is public for every signed-in identity', async ({
+    admin,
+    user,
+    viewer,
+    seed,
+  }) => {
+    // The route skips auth by contract, so owners, team members and unrelated users all get 2xx.
+    const teamWebsite = await createWebsite(admin, { teamId: seed.team.id });
+
+    try {
+      const recorderPath = (websiteId: string) => `/api/websites/${websiteId}/recorder`;
+
+      const hostileOwned = await viewer.get(recorderPath(seed.website2.id));
+      const hostileTeam = await viewer.get(recorderPath(teamWebsite.id));
+      const owner = await user.get(recorderPath(seed.website2.id));
+      const collaborator = await user.get(recorderPath(teamWebsite.id));
+
+      for (const response of [hostileOwned, hostileTeam, owner, collaborator]) {
+        expect(response.status).toBeGreaterThanOrEqual(200);
+        expect(response.status).toBeLessThan(300);
+      }
+    } finally {
+      await deleteWebsite(admin, teamWebsite.id);
+    }
+  });
+
   test('POST /api/websites/{websiteId}/goals/{goalId} is limited to the owner and team members', async ({
     admin,
     user,
