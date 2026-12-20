@@ -373,6 +373,34 @@ test.describe('Websites', () => {
     expect(missingRange.status).toBe(400);
   });
 
+  test('GET /api/websites/{websiteId}/export is limited to the owner and team members', async ({
+    admin,
+    user,
+    viewer,
+    seed,
+  }) => {
+    // `user` owns website2 and is a team member; admin would bypass the permission check.
+    const teamWebsite = await createWebsite(admin, { teamId: seed.team.id });
+
+    try {
+      const ownedPath = `/api/websites/${seed.website2.id}/export`;
+      const teamPath = `/api/websites/${teamWebsite.id}/export`;
+      const params = dateRange(seed);
+
+      const owner = await user.get(ownedPath, { params });
+      const collaborator = await user.get(teamPath, { params });
+      const hostileOwned = await viewer.get(ownedPath, { params });
+      const hostileTeam = await viewer.get(teamPath, { params });
+
+      expect(owner.status).toBe(200);
+      expect(collaborator.status).toBe(200);
+      expect(hostileOwned.status).toBe(401);
+      expect(hostileTeam.status).toBe(401);
+    } finally {
+      await deleteWebsite(admin, teamWebsite.id);
+    }
+  });
+
   test('POST /api/websites/{websiteId}/reset clears the website data', async ({
     admin,
     api,
