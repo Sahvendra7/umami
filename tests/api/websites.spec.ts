@@ -281,6 +281,30 @@ test.describe('Websites', () => {
     expect(denied.status).toBe(401);
   });
 
+  test('GET /api/websites/{websiteId}/goals is limited to the owner and team members', async ({
+    admin,
+    user,
+    viewer,
+    seed,
+  }) => {
+    // `user` owns website2 and is a team member; admin would bypass both permission checks.
+    const teamWebsite = await createWebsite(admin, { teamId: seed.team.id });
+
+    try {
+      const owner = await user.get(`/api/websites/${seed.website2.id}/goals`);
+      const collaborator = await user.get(`/api/websites/${teamWebsite.id}/goals`);
+      const hostileOwned = await viewer.get(`/api/websites/${seed.website2.id}/goals`);
+      const hostileTeam = await viewer.get(`/api/websites/${teamWebsite.id}/goals`);
+
+      expect(owner.status).toBe(200);
+      expect(collaborator.status).toBe(200);
+      expect(hostileOwned.status).toBe(401);
+      expect(hostileTeam.status).toBe(401);
+    } finally {
+      await deleteWebsite(admin, teamWebsite.id);
+    }
+  });
+
   test('GET /api/websites/{websiteId}/daterange is limited to the owner and team members', async ({
     admin,
     user,
