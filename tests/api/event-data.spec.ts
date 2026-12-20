@@ -136,6 +136,39 @@ test.describe('Event data', () => {
     expect(denied.status).toBe(401);
   });
 
+  test('GET /api/websites/{websiteId}/event-data/{eventId} is limited to the owner and team members', async ({
+    admin,
+    user,
+    viewer,
+    seed,
+  }) => {
+    // `user` owns website2 and is a member of the seeded team.
+    const teamWebsite = await createWebsite(admin, { teamId: seed.team.id });
+
+    try {
+      // The event belongs to the admin's website, so it must not show up under another one.
+      const source = `${base}/event-data/${seed.data.eventId}`;
+      const owned = `/api/websites/${seed.website2.id}/event-data/${seed.data.eventId}`;
+      const team = `/api/websites/${teamWebsite.id}/event-data/${seed.data.eventId}`;
+
+      const owner = await user.get(owned);
+      const collaborator = await user.get(team);
+      const hostileSource = await viewer.get(source);
+      const hostileOwned = await viewer.get(owned);
+      const hostileTeam = await viewer.get(team);
+
+      expect(owner.status).toBe(200);
+      expect(owner.body).toEqual([]);
+      expect(collaborator.status).toBe(200);
+      expect(collaborator.body).toEqual([]);
+      expect(hostileSource.status).toBe(401);
+      expect(hostileOwned.status).toBe(401);
+      expect(hostileTeam.status).toBe(401);
+    } finally {
+      await deleteWebsite(admin, teamWebsite.id);
+    }
+  });
+
   test('GET /api/websites/{websiteId}/event-data/events breaks properties down per value', async ({
     admin,
     share,
