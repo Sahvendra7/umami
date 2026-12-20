@@ -329,6 +329,40 @@ test.describe('Websites', () => {
     }
   });
 
+  test('GET /api/websites/{websiteId}/funnels/stats is limited to the owner and team members', async ({
+    admin,
+    user,
+    viewer,
+    seed,
+  }) => {
+    // `user` owns website2 and is a team member; admin would bypass the permission check.
+    const teamWebsite = await createWebsite(admin, { teamId: seed.team.id });
+
+    try {
+      const statsPath = (websiteId: string) => `/api/websites/${websiteId}/funnels/stats`;
+      const steps = [
+        { type: 'path', value: '/' },
+        { type: 'path', value: '/pricing' },
+      ];
+      // The query is validated before the permission check.
+      const query = { params: dateRange(seed, { window: 60, steps: JSON.stringify(steps) }) };
+
+      const hostileOwned = await viewer.get(statsPath(seed.website2.id), query);
+      const hostileTeam = await viewer.get(statsPath(teamWebsite.id), query);
+      const owner = await user.get(statsPath(seed.website2.id), query);
+      const collaborator = await user.get(statsPath(teamWebsite.id), query);
+
+      expect(hostileOwned.status).toBe(401);
+      expect(hostileTeam.status).toBe(401);
+      expect(owner.status).toBe(200);
+      expect(owner.body).toMatchObject(steps);
+      expect(collaborator.status).toBe(200);
+      expect(collaborator.body).toMatchObject(steps);
+    } finally {
+      await deleteWebsite(admin, teamWebsite.id);
+    }
+  });
+
   test('POST /api/websites/{websiteId}/funnels is limited to the owner and team members', async ({
     admin,
     user,
