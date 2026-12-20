@@ -195,6 +195,49 @@ test.describe('Segments', () => {
     expect(denied.status).toBe(401);
   });
 
+  test('POST /api/websites/{websiteId}/segments/{segmentId} is limited to the owner and team members', async ({
+    admin,
+    user,
+    viewer,
+    seed,
+  }) => {
+    // Admins bypass the update check, so both allowed roles use a regular user.
+    const teamWebsiteId = (await createWebsite(admin, { teamId: seed.team.id })).id;
+    const personalPath = `/api/websites/${seed.website2.id}/segments`;
+    const teamPath = `/api/websites/${teamWebsiteId}/segments`;
+    const create = { type: 'segment', name: 'authz', parameters };
+    const update = { type: 'segment', name: 'authz-updated', parameters };
+    let personalSegmentId = '';
+
+    try {
+      const personal = await user.post(personalPath, create);
+      const team = await user.post(teamPath, create);
+
+      expect(personal.status).toBe(200);
+      expect(team.status).toBe(200);
+
+      personalSegmentId = personal.body.id;
+
+      const hostilePersonal = await viewer.post(`${personalPath}/${personalSegmentId}`, update);
+      const hostileTeam = await viewer.post(`${teamPath}/${team.body.id}`, update);
+      const owner = await user.post(`${personalPath}/${personalSegmentId}`, update);
+      const collaborator = await user.post(`${teamPath}/${team.body.id}`, update);
+
+      expect(hostilePersonal.status).toBe(401);
+      expect(hostileTeam.status).toBe(401);
+      expect(owner.status).toBe(200);
+      expect(owner.body).toMatchObject({ id: personalSegmentId, name: update.name });
+      expect(collaborator.status).toBe(200);
+      expect(collaborator.body).toMatchObject({ id: team.body.id, name: update.name });
+    } finally {
+      if (personalSegmentId) {
+        await user.del(`${personalPath}/${personalSegmentId}`);
+      }
+
+      await deleteWebsite(admin, teamWebsiteId);
+    }
+  });
+
   test('GET /api/websites/{websiteId}/stats accepts a segment filter', async ({ admin, seed }) => {
     const created = await admin.post(`/api/websites/${seed.website.id}/segments`, {
       type: 'segment',
