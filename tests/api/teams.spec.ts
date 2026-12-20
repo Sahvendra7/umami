@@ -426,6 +426,30 @@ test('GET /api/teams/{teamId}/pixels is limited to the owner and team members', 
   }
 });
 
+test('GET /api/teams/{teamId}/websites is limited to the owner and team members', async ({
+  user,
+  viewer,
+  seed,
+}) => {
+  // Admins bypass the view check, so the owned team belongs to a regular user.
+  const owned = await createTeam(user);
+
+  try {
+    const owner = await user.get(`/api/teams/${owned.id}/websites`);
+    // `user` is only a team member of the seeded team.
+    const collaborator = await user.get(`/api/teams/${seed.team.id}/websites`);
+    const hostileOwned = await viewer.get(`/api/teams/${owned.id}/websites`);
+    const hostileSeeded = await viewer.get(`/api/teams/${seed.team.id}/websites`);
+
+    expect(owner.status).toBe(200);
+    expect(collaborator.status).toBe(200);
+    expect(hostileOwned.status).toBe(401);
+    expect(hostileSeeded.status).toBe(401);
+  } finally {
+    await deleteTeam(user, owned.id);
+  }
+});
+
 test('GET /api/teams/{teamId}/users/{userId} is limited to the team owner', async ({
   user,
   viewer,
