@@ -462,6 +462,34 @@ test.describe('Event data', () => {
     expect(missingProperty.status).toBe(400);
   });
 
+  test('GET /api/websites/{websiteId}/event-data/values is limited to the owner and team members', async ({
+    admin,
+    user,
+    viewer,
+    seed,
+  }) => {
+    // `user` owns website2 and is a member of the seeded team.
+    const teamWebsite = await createWebsite(admin, { teamId: seed.team.id });
+
+    try {
+      const params = dateRange(seed, { propertyName: 'plan' });
+      const owned = `/api/websites/${seed.website2.id}/event-data/values`;
+      const team = `/api/websites/${teamWebsite.id}/event-data/values`;
+
+      const owner = await user.get(owned, { params });
+      const collaborator = await user.get(team, { params });
+      const hostileOwned = await viewer.get(owned, { params });
+      const hostileTeam = await viewer.get(team, { params });
+
+      expect(owner.status).toBe(200);
+      expect(collaborator.status).toBe(200);
+      expect(hostileOwned.status).toBe(401);
+      expect(hostileTeam.status).toBe(401);
+    } finally {
+      await deleteWebsite(admin, teamWebsite.id);
+    }
+  });
+
   test('GET /api/websites/{websiteId}/event-data-pivot pivots event properties into columns', async ({
     admin,
     share,
