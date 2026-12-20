@@ -483,3 +483,30 @@ test('POST /api/teams/{teamId}/users is limited to the team owner', async ({
     await deleteTeam(admin, other.id);
   }
 });
+
+test('DELETE /api/teams/{teamId}/users/{userId} is limited to the team owner', async ({
+  user,
+  viewer,
+  seed,
+}) => {
+  // A non-admin owner, so access comes from the team role rather than the admin bypass.
+  const team = await createTeam(user);
+
+  try {
+    const path = `/api/teams/${team.id}/users/${seed.admin.id}`;
+    const joined = await user.post(`/api/teams/${team.id}/users`, {
+      userId: seed.admin.id,
+      role: 'team-member',
+    });
+    const hostile = await viewer.del(path);
+    // Succeeding here also shows that the hostile request removed nobody.
+    const owner = await user.del(path);
+
+    expect(joined.status).toBe(200);
+    expect(hostile.status).toBe(401);
+    expect(owner.status).toBe(200);
+    expect(owner.body).toEqual({ ok: true });
+  } finally {
+    await deleteTeam(user, team.id);
+  }
+});
