@@ -277,4 +277,50 @@ test.describe('Annotations', () => {
       }
     }
   });
+
+  test('GET /api/websites/{websiteId}/annotations/{annotationId} is limited to the owner and team members', async ({
+    admin,
+    user,
+    viewer,
+    seed,
+  }) => {
+    // Admins bypass the permission check, so both allowed roles use a regular user.
+    let personalWebsiteId = '';
+    let sharedWebsiteId = '';
+
+    try {
+      personalWebsiteId = (await createWebsite(user)).id;
+      sharedWebsiteId = (await createWebsite(admin, { teamId: seed.team.id })).id;
+
+      const data = { date: date.toISOString(), note: uniqueName('note') };
+      const owned = await user.post(`/api/websites/${personalWebsiteId}/annotations`, data);
+      const shared = await admin.post(`/api/websites/${sharedWebsiteId}/annotations`, data);
+
+      expect(owned.status).toBe(200);
+      expect(shared.status).toBe(200);
+
+      const ownedPath = `/api/websites/${personalWebsiteId}/annotations/${owned.body.id}`;
+      const sharedPath = `/api/websites/${sharedWebsiteId}/annotations/${shared.body.id}`;
+
+      const owner = await user.get(ownedPath);
+      const collaborator = await user.get(sharedPath);
+      const hostilePersonal = await viewer.get(ownedPath);
+      const hostileTeam = await viewer.get(sharedPath);
+
+      expect(owner.status).toBe(200);
+      expect(owner.body).toMatchObject({ id: owned.body.id, websiteId: personalWebsiteId });
+      expect(collaborator.status).toBe(200);
+      expect(collaborator.body).toMatchObject({ id: shared.body.id, websiteId: sharedWebsiteId });
+      expect(hostilePersonal.status).toBe(401);
+      expect(hostileTeam.status).toBe(401);
+    } finally {
+      if (personalWebsiteId) {
+        await deleteWebsite(admin, personalWebsiteId);
+      }
+
+      if (sharedWebsiteId) {
+        await deleteWebsite(admin, sharedWebsiteId);
+      }
+    }
+  });
 });
