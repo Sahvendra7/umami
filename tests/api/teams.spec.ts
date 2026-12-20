@@ -448,3 +448,38 @@ test('GET /api/teams/{teamId}/users/{userId} is limited to the team owner', asyn
     await deleteTeam(user, team.id);
   }
 });
+
+test('POST /api/teams/{teamId}/users is limited to the team owner', async ({
+  admin,
+  user,
+  viewer,
+  seed,
+}) => {
+  // Admins bypass the update check, so `user` owns one team and only joins the admin's.
+  const owned = await createTeam(user);
+  const other = await createTeam(admin);
+
+  try {
+    const ownedPath = `/api/teams/${owned.id}/users`;
+    const otherPath = `/api/teams/${other.id}/users`;
+    const body = { userId: seed.viewer.id, role: 'team-member' };
+
+    // `viewer` is view-only everywhere; this also covers an outsider who can write.
+    const outsider = await user.post(otherPath, body);
+    const joined = await admin.post(otherPath, { userId: seed.user.id, role: 'team-member' });
+    const hostile = await viewer.post(ownedPath, body);
+    const collaborator = await user.post(otherPath, body);
+    // Succeeding here also shows that the hostile request added nobody.
+    const owner = await user.post(ownedPath, body);
+
+    expect(joined.status).toBe(200);
+    expect(outsider.status).toBe(401);
+    expect(hostile.status).toBe(401);
+    expect(collaborator.status).toBe(401);
+    expect(owner.status).toBe(200);
+    expect(owner.body).toMatchObject({ teamId: owned.id, userId: seed.viewer.id });
+  } finally {
+    await deleteTeam(user, owned.id);
+    await deleteTeam(admin, other.id);
+  }
+});
