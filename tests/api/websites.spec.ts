@@ -712,6 +712,69 @@ test.describe('Websites', () => {
     }
   });
 
+  test('GET /api/websites/{websiteId}/funnels/{funnelId}/stats is limited to the owner and team members', async ({
+    admin,
+    user,
+    viewer,
+    seed,
+  }) => {
+    // `user` is a team member; admin would bypass the permission check. Deleting the throwaway
+    // websites also removes the funnels created on them.
+    const ownedWebsite = await createWebsite(user);
+    const teamWebsite = await createWebsite(admin, { teamId: seed.team.id });
+    const adminWebsite = await createWebsite(admin);
+
+    try {
+      const statsPath = (websiteId: string, funnelId: string) =>
+        `/api/websites/${websiteId}/funnels/${funnelId}/stats`;
+      const createFunnel = async (websiteId: string) => {
+        const response = await admin.post(`/api/websites/${websiteId}/funnels`, {
+          name: uniqueName('funnel'),
+          parameters: {
+            window: 60,
+            steps: [
+              { type: 'path', value: '/' },
+              { type: 'path', value: '/pricing' },
+            ],
+          },
+        });
+        const { id } = assertStatus(response, 200, 'create funnel').body;
+
+        return { id: id as string, path: statsPath(websiteId, id) };
+      };
+
+      const owned = await createFunnel(ownedWebsite.id);
+      const shared = await createFunnel(teamWebsite.id);
+      const adminOwned = await createFunnel(adminWebsite.id);
+      // The query is validated before the permission check.
+      const query = { params: dateRange(seed) };
+      // The throwaway websites have no traffic, so every step is empty.
+      const emptySteps = [
+        { type: 'path', value: '/', visitors: 0 },
+        { type: 'path', value: '/pricing', visitors: 0 },
+      ];
+
+      const hostileOwned = await viewer.get(owned.path, query);
+      const hostileTeam = await viewer.get(shared.path, query);
+      // Another website's funnel is not reachable through a website the caller owns.
+      const swapped = await user.get(statsPath(ownedWebsite.id, adminOwned.id), query);
+      const owner = await user.get(owned.path, query);
+      const collaborator = await user.get(shared.path, query);
+
+      expect(hostileOwned.status).toBe(401);
+      expect(hostileTeam.status).toBe(401);
+      expect(swapped.status).toBe(404);
+      expect(owner.status).toBe(200);
+      expect(owner.body).toMatchObject(emptySteps);
+      expect(collaborator.status).toBe(200);
+      expect(collaborator.body).toMatchObject(emptySteps);
+    } finally {
+      for (const { id } of [ownedWebsite, teamWebsite, adminWebsite]) {
+        await deleteWebsite(admin, id);
+      }
+    }
+  });
+
   test('GET /api/websites/{websiteId}/daterange is limited to the owner and team members', async ({
     admin,
     user,
