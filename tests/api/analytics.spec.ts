@@ -484,6 +484,34 @@ test.describe('Analytics', () => {
     }
   });
 
+  test('GET /api/websites/{websiteId}/attribution is limited to the owner and team members', async ({
+    admin,
+    user,
+    viewer,
+    seed,
+  }) => {
+    const teamWebsite = await createWebsite(admin, { teamId: seed.team.id });
+
+    try {
+      // Admins bypass the view check, so the owned website is the regular user's.
+      const ownedPath = `/api/websites/${seed.website2.id}/attribution`;
+      const teamPath = `/api/websites/${teamWebsite.id}/attribution`;
+      const params = dateRange(seed, { model: 'first-click', type: 'path', step: '/pricing' });
+
+      const owner = await user.get(ownedPath, { params });
+      const collaborator = await user.get(teamPath, { params });
+      const hostileOwned = await viewer.get(ownedPath, { params });
+      const hostileTeam = await viewer.get(teamPath, { params });
+
+      expect(owner.status).toBe(200);
+      expect(collaborator.status).toBe(200);
+      expect(hostileOwned.status).toBe(401);
+      expect(hostileTeam.status).toBe(401);
+    } finally {
+      await deleteWebsite(admin, teamWebsite.id);
+    }
+  });
+
   test('GET /api/realtime/{websiteId} returns realtime activity', async ({
     admin,
     share,
