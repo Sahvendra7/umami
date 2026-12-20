@@ -329,6 +329,60 @@ test.describe('Websites', () => {
     }
   });
 
+  test('POST /api/websites/{websiteId}/funnels is limited to the owner and team members', async ({
+    admin,
+    user,
+    viewer,
+    seed,
+  }) => {
+    // `user` is a team member; admin would bypass the permission check. Throwaway websites
+    // keep the created funnels off the seeded ones (deleting a website deletes its reports).
+    const ownedWebsite = await createWebsite(user);
+    const teamWebsite = await createWebsite(admin, { teamId: seed.team.id });
+    const adminWebsite = await createWebsite(admin);
+    const otherTeam = await createTeam(admin);
+    const otherTeamWebsite = await createWebsite(admin, { teamId: otherTeam.id });
+
+    try {
+      const name = uniqueName('funnel');
+      // The body is validated before the permission check, and a funnel needs two steps.
+      const payload = {
+        name,
+        parameters: {
+          window: 60,
+          steps: [
+            { type: 'path', value: '/' },
+            { type: 'path', value: '/pricing' },
+          ],
+        },
+      };
+      const funnels = (websiteId: string) => `/api/websites/${websiteId}/funnels`;
+
+      const hostileOwned = await viewer.post(funnels(ownedWebsite.id), payload);
+      const hostileTeam = await viewer.post(funnels(teamWebsite.id), payload);
+      // `viewer` is rejected for its view-only role alone, so these check ownership and membership.
+      const nonOwner = await user.post(funnels(adminWebsite.id), payload);
+      const nonMember = await user.post(funnels(otherTeamWebsite.id), payload);
+
+      const owner = await user.post(funnels(ownedWebsite.id), payload);
+      const collaborator = await user.post(funnels(teamWebsite.id), payload);
+
+      expect(hostileOwned.status).toBe(401);
+      expect(hostileTeam.status).toBe(401);
+      expect(nonOwner.status).toBe(401);
+      expect(nonMember.status).toBe(401);
+      expect(owner.status).toBe(200);
+      expect(owner.body).toMatchObject({ name, websiteId: ownedWebsite.id });
+      expect(collaborator.status).toBe(200);
+      expect(collaborator.body).toMatchObject({ name, websiteId: teamWebsite.id });
+    } finally {
+      for (const { id } of [ownedWebsite, teamWebsite, adminWebsite, otherTeamWebsite]) {
+        await deleteWebsite(admin, id);
+      }
+      await deleteTeam(admin, otherTeam.id);
+    }
+  });
+
   test('GET /api/websites/{websiteId}/daterange is limited to the owner and team members', async ({
     admin,
     user,
