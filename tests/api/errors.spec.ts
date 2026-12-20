@@ -273,4 +273,31 @@ test.describe('Errors', () => {
       await deleteWebsite(admin, teamWebsiteId);
     }
   });
+
+  test('GET /api/websites/{websiteId}/errors/values allows the owner and team members only', async ({
+    admin,
+    user,
+    viewer,
+    seed,
+  }) => {
+    const params = { ...range, type: 'urlPath' };
+    // `user` owns website2 and is a member of the seeded team.
+    const teamWebsiteId = (await createWebsite(admin, { teamId: seed.team.id })).id;
+
+    try {
+      const ownedPath = `/api/websites/${seed.website2.id}/errors/values`;
+      const teamPath = `/api/websites/${teamWebsiteId}/errors/values`;
+      const owner = await user.get(ownedPath, { params });
+      const collaborator = await user.get(teamPath, { params });
+      const hostileOwned = await viewer.get(ownedPath, { params });
+      const hostileTeam = await viewer.get(teamPath, { params });
+
+      expect(owner.status).toBe(200);
+      expect(collaborator.status).toBe(200);
+      expect(hostileOwned.status).toBe(401);
+      expect(hostileTeam.status).toBe(401);
+    } finally {
+      await deleteWebsite(admin, teamWebsiteId);
+    }
+  });
 });
