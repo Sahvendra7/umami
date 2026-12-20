@@ -1,5 +1,6 @@
 import { expect, test } from './fixtures';
 import { dateRange, TIMEZONE } from './helpers/dates';
+import { createWebsite, deleteWebsite, uniqueName } from './helpers/entities';
 
 /**
  * Seeded event data on `seed.website` (see seed/dataset.ts):
@@ -400,6 +401,37 @@ test.describe('Event data', () => {
     expect(shared.status).toBe(200);
     expect(denied.status).toBe(401);
     expect(missingProperty.status).toBe(400);
+  });
+
+  test('GET /api/websites/{websiteId}/event-data-pivot/array-series is limited to the owner and team members', async ({
+    admin,
+    user,
+    viewer,
+    seed,
+  }) => {
+    // Admins bypass the view check, so the allowed requests are made as a regular user.
+    const teamWebsite = await createWebsite(admin, {
+      name: uniqueName('pivot-team-website'),
+      teamId: seed.team.id,
+    });
+
+    try {
+      const params = dateRange(seed, { eventName: 'purchase', propertyName: 'items' });
+      const ownedPath = `/api/websites/${seed.website2.id}/event-data-pivot/array-series`;
+      const teamPath = `/api/websites/${teamWebsite.id}/event-data-pivot/array-series`;
+
+      const owner = await user.get(ownedPath, { params });
+      const collaborator = await user.get(teamPath, { params });
+      const hostileOwned = await viewer.get(ownedPath, { params });
+      const hostileTeam = await viewer.get(teamPath, { params });
+
+      expect(owner.status).toBe(200);
+      expect(collaborator.status).toBe(200);
+      expect(hostileOwned.status).toBe(401);
+      expect(hostileTeam.status).toBe(401);
+    } finally {
+      await deleteWebsite(admin, teamWebsite.id);
+    }
   });
 
   test('GET /api/websites/{websiteId}/event-data-pivot/date-series counts date properties', async ({
