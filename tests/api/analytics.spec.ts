@@ -458,6 +458,34 @@ test.describe('Analytics', () => {
     expect(denied.status).toBe(401);
   });
 
+  test('GET /api/websites/{websiteId}/events/series is limited to the owner and team members', async ({
+    admin,
+    user,
+    viewer,
+    seed,
+  }) => {
+    // Admins bypass the view check, so the owner and the team member are a regular user.
+    const team = await createWebsite(admin, { teamId: seed.team.id });
+
+    try {
+      const params = dateRange(seed, { unit: 'day', timezone: TIMEZONE });
+      const owned = `/api/websites/${seed.website2.id}/events/series`;
+      const shared = `/api/websites/${team.id}/events/series`;
+
+      const owner = await user.get(owned, { params });
+      const collaborator = await user.get(shared, { params });
+      const hostilePersonal = await viewer.get(owned, { params });
+      const hostileTeam = await viewer.get(shared, { params });
+
+      expect(owner.status).toBe(200);
+      expect(collaborator.status).toBe(200);
+      expect(hostilePersonal.status).toBe(401);
+      expect(hostileTeam.status).toBe(401);
+    } finally {
+      await deleteWebsite(admin, team.id);
+    }
+  });
+
   test('GET /api/websites/{websiteId}/events/stats returns event totals', async ({
     admin,
     viewer,
