@@ -323,4 +323,56 @@ test.describe('Annotations', () => {
       }
     }
   });
+
+  test('POST /api/websites/{websiteId}/annotations/{annotationId} is limited to the owner and team members', async ({
+    admin,
+    user,
+    viewer,
+    seed,
+  }) => {
+    // Admins bypass the permission check, so both allowed roles use a regular user.
+    let personalWebsiteId = '';
+    let sharedWebsiteId = '';
+
+    try {
+      personalWebsiteId = (await createWebsite(user)).id;
+      sharedWebsiteId = (await createWebsite(admin, { teamId: seed.team.id })).id;
+
+      const data = { date: date.toISOString(), note: uniqueName('note') };
+      const owned = await user.post(`/api/websites/${personalWebsiteId}/annotations`, data);
+      const shared = await admin.post(`/api/websites/${sharedWebsiteId}/annotations`, data);
+
+      expect(owned.status).toBe(200);
+      expect(shared.status).toBe(200);
+
+      const ownedPath = `/api/websites/${personalWebsiteId}/annotations/${owned.body.id}`;
+      const sharedPath = `/api/websites/${sharedWebsiteId}/annotations/${shared.body.id}`;
+      const change = { ...data, note: uniqueName('changed') };
+
+      const hostilePersonal = await viewer.post(ownedPath, change);
+      const hostileTeam = await viewer.post(sharedPath, change);
+      // Read before the allowed updates, which would hide a write by a denied one.
+      const untouchedPersonal = await user.get(ownedPath);
+      const untouchedTeam = await user.get(sharedPath);
+      const owner = await user.post(ownedPath, change);
+      const collaborator = await user.post(sharedPath, change);
+
+      expect(hostilePersonal.status).toBe(401);
+      expect(hostileTeam.status).toBe(401);
+      expect(untouchedPersonal.body.note).toBe(data.note);
+      expect(untouchedTeam.body.note).toBe(data.note);
+      expect(owner.status).toBe(200);
+      expect(owner.body).toMatchObject({ id: owned.body.id, note: change.note });
+      expect(collaborator.status).toBe(200);
+      expect(collaborator.body).toMatchObject({ id: shared.body.id, note: change.note });
+    } finally {
+      if (personalWebsiteId) {
+        await deleteWebsite(admin, personalWebsiteId);
+      }
+
+      if (sharedWebsiteId) {
+        await deleteWebsite(admin, sharedWebsiteId);
+      }
+    }
+  });
 });
