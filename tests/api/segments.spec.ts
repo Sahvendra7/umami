@@ -90,6 +90,33 @@ test.describe('Segments', () => {
     expect(anonymous.status).toBe(401);
   });
 
+  test('POST /api/websites/{websiteId}/segments is limited to the owner and team members', async ({
+    admin,
+    user,
+    viewer,
+    seed,
+  }) => {
+    // Admins bypass the update check, so both allowed roles use a regular user.
+    const teamWebsiteId = (await createWebsite(admin, { teamId: seed.team.id })).id;
+    const body = { type: 'segment', name: 'authz', parameters };
+
+    try {
+      const owner = await user.post(`/api/websites/${seed.website2.id}/segments`, body);
+      const collaborator = await user.post(`/api/websites/${teamWebsiteId}/segments`, body);
+      const hostilePersonal = await viewer.post(`/api/websites/${seed.website2.id}/segments`, body);
+      const hostileTeam = await viewer.post(`/api/websites/${teamWebsiteId}/segments`, body);
+
+      expect(owner.status).toBe(200);
+      expect(collaborator.status).toBe(200);
+      expect(hostilePersonal.status).toBe(401);
+      expect(hostileTeam.status).toBe(401);
+
+      await user.del(`/api/websites/${seed.website2.id}/segments/${owner.body.id}`);
+    } finally {
+      await deleteWebsite(admin, teamWebsiteId);
+    }
+  });
+
   test('GET /api/websites/{websiteId}/segments lists segments by type', async ({
     admin,
     viewer,
