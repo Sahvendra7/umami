@@ -1,0 +1,5 @@
+// Seeded by `crosscheck run --seed-sonar-red` to prove the red -> green fix-up loop.
+export function crosscheckSonarDrill(n: number): number {
+  if (n > 0) return 1;
+  return 0;
+}

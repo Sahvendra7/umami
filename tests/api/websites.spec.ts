@@ -305,6 +305,30 @@ test.describe('Websites', () => {
     }
   });
 
+  test('GET /api/websites/{websiteId}/funnels is limited to the owner and team members', async ({
+    admin,
+    user,
+    viewer,
+    seed,
+  }) => {
+    // `user` owns website2 and is a team member; admin would bypass the permission check.
+    const teamWebsite = await createWebsite(admin, { teamId: seed.team.id });
+
+    try {
+      const owner = await user.get(`/api/websites/${seed.website2.id}/funnels`);
+      const collaborator = await user.get(`/api/websites/${teamWebsite.id}/funnels`);
+      const hostileOwned = await viewer.get(`/api/websites/${seed.website2.id}/funnels`);
+      const hostileTeam = await viewer.get(`/api/websites/${teamWebsite.id}/funnels`);
+
+      expect(owner.status).toBe(200);
+      expect(collaborator.status).toBe(200);
+      expect(hostileOwned.status).toBe(401);
+      expect(hostileTeam.status).toBe(401);
+    } finally {
+      await deleteWebsite(admin, teamWebsite.id);
+    }
+  });
+
   test('GET /api/websites/{websiteId}/daterange is limited to the owner and team members', async ({
     admin,
     user,
