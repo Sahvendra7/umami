@@ -305,6 +305,72 @@ test.describe('Websites', () => {
     }
   });
 
+  test('POST /api/websites/{websiteId}/goals/{goalId} is limited to the owner and team members', async ({
+    admin,
+    user,
+    viewer,
+    seed,
+  }) => {
+    // `user` is a team member; admin would bypass the permission check. Deleting the throwaway
+    // websites also removes the goals created on them.
+    const ownedWebsite = await createWebsite(user);
+    const teamWebsite = await createWebsite(admin, { teamId: seed.team.id });
+    const adminWebsite = await createWebsite(admin);
+    const otherTeam = await createTeam(admin);
+    const otherTeamWebsite = await createWebsite(admin, { teamId: otherTeam.id });
+
+    try {
+      const parameters = { type: 'path', value: '/' };
+      const goalPath = (websiteId: string, goalId: string) =>
+        `/api/websites/${websiteId}/goals/${goalId}`;
+      const createGoal = async (websiteId: string) => {
+        const name = uniqueName('goal');
+        const response = await admin.post(`/api/websites/${websiteId}/goals`, { name, parameters });
+        const { id } = assertStatus(response, 200, 'create goal').body;
+
+        return { id: id as string, name, path: goalPath(websiteId, id) };
+      };
+
+      const owned = await createGoal(ownedWebsite.id);
+      const shared = await createGoal(teamWebsite.id);
+      const adminOwned = await createGoal(adminWebsite.id);
+      const otherTeamOwned = await createGoal(otherTeamWebsite.id);
+      // The body is validated before the permission check.
+      const payload = { name: uniqueName('authz'), parameters };
+
+      const hostileOwned = await viewer.post(owned.path, payload);
+      const hostileTeam = await viewer.post(shared.path, payload);
+      // `viewer` is rejected for its view-only role alone, so these check ownership and membership.
+      const nonOwner = await user.post(adminOwned.path, payload);
+      const nonMember = await user.post(otherTeamOwned.path, payload);
+      // Another website's goal is not reachable through a website the caller owns.
+      const swapped = await user.post(goalPath(ownedWebsite.id, adminOwned.id), payload);
+
+      expect(hostileOwned.status).toBe(401);
+      expect(hostileTeam.status).toBe(401);
+      expect(nonOwner.status).toBe(401);
+      expect(nonMember.status).toBe(401);
+      expect(swapped.status).toBe(404);
+
+      for (const { path, name } of [owned, shared, adminOwned, otherTeamOwned]) {
+        expect((await admin.get(path)).body.name).toBe(name);
+      }
+
+      const owner = await user.post(owned.path, payload);
+      const collaborator = await user.post(shared.path, payload);
+
+      expect(owner.status).toBe(200);
+      expect(owner.body).toMatchObject({ id: owned.id, name: payload.name });
+      expect(collaborator.status).toBe(200);
+      expect(collaborator.body).toMatchObject({ id: shared.id, name: payload.name });
+    } finally {
+      for (const { id } of [ownedWebsite, teamWebsite, adminWebsite, otherTeamWebsite]) {
+        await deleteWebsite(admin, id);
+      }
+      await deleteTeam(admin, otherTeam.id);
+    }
+  });
+
   test('GET /api/websites/{websiteId}/funnels is limited to the owner and team members', async ({
     admin,
     user,
