@@ -11,7 +11,7 @@ import {
   uniqueDomain,
   uniqueName,
 } from './helpers/entities';
-import { HOSTNAME } from './seed/dataset';
+import { HOSTNAME, PERSONAS } from './seed/dataset';
 
 test.describe('Websites', () => {
   test.describe.configure({ mode: 'serial' });
@@ -1030,6 +1030,78 @@ test.describe('Websites', () => {
       expect(collaborator.status).toBe(200);
     } finally {
       await deleteWebsite(admin, teamWebsite.id);
+    }
+  });
+
+  test('DELETE /api/websites/{websiteId}/sessions/{sessionId} is limited to the owner and team members', async ({
+    admin,
+    api,
+    user,
+    viewer,
+    seed,
+  }) => {
+    test.skip(seed.db === 'clickhouse', 'Session deletion requires relational storage');
+
+    // `user` is a team member; admin would bypass the permission check. Deleting the throwaway
+    // websites also removes any sessions left on them.
+    const ownedWebsite = await createWebsite(user);
+    const teamWebsite = await createWebsite(admin, { teamId: seed.team.id });
+
+    try {
+      const sessionPath = (websiteId: string, sessionId: string) =>
+        `/api/websites/${websiteId}/sessions/${sessionId}`;
+      const createSession = async (websiteId: string, ip: string) => {
+        const sent = await api.post('/api/send', {
+          type: 'event',
+          payload: {
+            website: websiteId,
+            hostname: 'x.test',
+            url: '/',
+            ip,
+            userAgent: PERSONAS[0].userAgent,
+          },
+        });
+        assertStatus(sent, 200, 'send event');
+
+        let sessionId = '';
+        await expect
+          .poll(
+            async () => {
+              const sessions = await admin.get(`/api/websites/${websiteId}/sessions`, {
+                params: { startAt: Date.now() - 60 * 60 * 1000, endAt: Date.now() },
+              });
+              sessionId = sessions.body?.data?.[0]?.id ?? '';
+              return sessionId;
+            },
+            { timeout: 15_000 },
+          )
+          .not.toBe('');
+
+        return sessionPath(websiteId, sessionId);
+      };
+
+      const owned = await createSession(ownedWebsite.id, '10.0.9.21');
+      const shared = await createSession(teamWebsite.id, '10.0.9.22');
+
+      const hostileOwned = await viewer.del(owned);
+      const hostileTeam = await viewer.del(shared);
+
+      expect(hostileOwned.status).toBe(401);
+      expect(hostileTeam.status).toBe(401);
+      expect((await admin.get(owned)).status).toBe(200);
+      expect((await admin.get(shared)).status).toBe(200);
+
+      const owner = await user.del(owned);
+      const collaborator = await user.del(shared);
+
+      expect(owner.status).toBe(200);
+      expect(collaborator.status).toBe(200);
+      expect((await admin.get(owned)).status).toBe(404);
+      expect((await admin.get(shared)).status).toBe(404);
+    } finally {
+      for (const { id } of [ownedWebsite, teamWebsite]) {
+        await deleteWebsite(admin, id);
+      }
     }
   });
 
