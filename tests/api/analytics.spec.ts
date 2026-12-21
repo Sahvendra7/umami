@@ -69,6 +69,32 @@ test.describe('Analytics', () => {
     expect(unknown.status).toBe(401);
   });
 
+  test('GET /api/websites/{websiteId}/stats is limited to the owner and team members', async ({
+    admin,
+    user,
+    viewer,
+    seed,
+  }) => {
+    const teamWebsite = await createWebsite(admin, { teamId: seed.team.id });
+
+    try {
+      const statsPath = (websiteId: string) => `/api/websites/${websiteId}/stats`;
+      const query = { params: dateRange(seed) };
+
+      const hostileOwned = await viewer.get(statsPath(seed.website2.id), query);
+      const hostileTeam = await viewer.get(statsPath(teamWebsite.id), query);
+      const owner = await user.get(statsPath(seed.website2.id), query);
+      const collaborator = await user.get(statsPath(teamWebsite.id), query);
+
+      expect(hostileOwned.status).toBe(401);
+      expect(hostileTeam.status).toBe(401);
+      expect(owner.status).toBe(200);
+      expect(collaborator.status).toBe(200);
+    } finally {
+      await deleteWebsite(admin, teamWebsite.id);
+    }
+  });
+
   test('GET /api/websites/{websiteId}/pageviews returns pageview and session series', async ({
     admin,
     share,
