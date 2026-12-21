@@ -1664,6 +1664,58 @@ test.describe('Websites', () => {
     }
   });
 
+  test('GET /api/websites/{websiteId}/goals/{goalId}/stats is limited to the owner and team members', async ({
+    admin,
+    user,
+    viewer,
+    seed,
+  }) => {
+    // `user` is a team member; admin would bypass the permission check. Deleting the throwaway
+    // websites also removes the goals created on them.
+    const ownedWebsite = await createWebsite(user);
+    const teamWebsite = await createWebsite(admin, { teamId: seed.team.id });
+    const adminWebsite = await createWebsite(admin);
+
+    try {
+      const statsPath = (websiteId: string, goalId: string) =>
+        `/api/websites/${websiteId}/goals/${goalId}/stats`;
+      const createGoal = async (websiteId: string) => {
+        const response = await admin.post(`/api/websites/${websiteId}/goals`, {
+          name: uniqueName('goal'),
+          parameters: { type: 'path', value: '/' },
+        });
+        const { id } = assertStatus(response, 200, 'create goal').body;
+
+        return { id: id as string, path: statsPath(websiteId, id) };
+      };
+
+      const owned = await createGoal(ownedWebsite.id);
+      const shared = await createGoal(teamWebsite.id);
+      const adminOwned = await createGoal(adminWebsite.id);
+      // The query is validated before the permission check.
+      const query = { params: dateRange(seed) };
+
+      const hostileOwned = await viewer.get(owned.path, query);
+      const hostileTeam = await viewer.get(shared.path, query);
+      // Another website's goal is not reachable through a website the caller owns.
+      const swapped = await user.get(statsPath(ownedWebsite.id, adminOwned.id), query);
+      const owner = await user.get(owned.path, query);
+      const collaborator = await user.get(shared.path, query);
+
+      expect(hostileOwned.status).toBe(401);
+      expect(hostileTeam.status).toBe(401);
+      expect(swapped.status).toBe(404);
+      expect(owner.status).toBe(200);
+      expect(owner.body).toEqual({ num: 0, total: 0 });
+      expect(collaborator.status).toBe(200);
+      expect(collaborator.body).toEqual({ num: 0, total: 0 });
+    } finally {
+      for (const { id } of [ownedWebsite, teamWebsite, adminWebsite]) {
+        await deleteWebsite(admin, id);
+      }
+    }
+  });
+
   test('GET /api/websites/{websiteId}/funnels is limited to the owner and team members', async ({
     admin,
     user,
