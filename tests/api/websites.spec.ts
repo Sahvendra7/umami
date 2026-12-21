@@ -1059,6 +1059,32 @@ test.describe('Websites', () => {
     }
   });
 
+  test('GET /api/websites/{websiteId}/sessions/weekly is limited to the owner and team members', async ({
+    admin,
+    user,
+    viewer,
+    seed,
+  }) => {
+    const teamWebsite = await createWebsite(admin, { teamId: seed.team.id });
+
+    try {
+      const weeklyPath = (websiteId: string) => `/api/websites/${websiteId}/sessions/weekly`;
+      const query = { params: dateRange(seed, { timezone: TIMEZONE }) };
+
+      const hostileOwned = await viewer.get(weeklyPath(seed.website2.id), query);
+      const hostileTeam = await viewer.get(weeklyPath(teamWebsite.id), query);
+      const owner = await user.get(weeklyPath(seed.website2.id), query);
+      const collaborator = await user.get(weeklyPath(teamWebsite.id), query);
+
+      expect(hostileOwned.status).toBe(401);
+      expect(hostileTeam.status).toBe(401);
+      expect(owner.status).toBe(200);
+      expect(collaborator.status).toBe(200);
+    } finally {
+      await deleteWebsite(admin, teamWebsite.id);
+    }
+  });
+
   test('GET /api/websites/{websiteId}/sessions/{sessionId}/properties is limited to the owner and team members', async ({
     admin,
     api,
