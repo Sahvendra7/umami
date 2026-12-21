@@ -2312,6 +2312,64 @@ test.describe('Websites', () => {
     expect(denied.status).toBe(401);
   });
 
+  test('POST /api/websites/{websiteId}/transfer allows the owner, not team members or unrelated users', async ({
+    admin,
+    user,
+    viewer,
+    seed,
+  }) => {
+    // `user` owns one website and the destination team, but is only a member of the other team.
+    const ownedWebsite = await createWebsite(user);
+    const destination = await createTeam(user);
+    const team = await createTeam(admin);
+    let sharedId = '';
+
+    try {
+      sharedId = (await createWebsite(admin, { teamId: team.id })).id;
+
+      const ownedPath = `/api/websites/${ownedWebsite.id}/transfer`;
+      const sharedPath = `/api/websites/${sharedId}/transfer`;
+
+      const hostileOwned = await viewer.post(ownedPath, { teamId: destination.id });
+      const hostileShared = await viewer.post(sharedPath, { userId: seed.viewer.id });
+      // `viewer` is view-only, so also check a regular user before they join the team.
+      const nonMember = await user.post(sharedPath, { userId: seed.user.id });
+      const joined = await admin.post(`/api/teams/${team.id}/users`, {
+        userId: seed.user.id,
+        role: 'team-member',
+      });
+      assertStatus(joined, 200, 'add team member');
+
+      const collaboratorToUser = await user.post(sharedPath, { userId: seed.user.id });
+      const collaboratorToTeam = await user.post(sharedPath, { teamId: destination.id });
+      const ownedKept = await admin.get(`/api/websites/${ownedWebsite.id}`);
+      const sharedKept = await admin.get(`/api/websites/${sharedId}`);
+      const owner = await user.post(ownedPath, { teamId: destination.id });
+
+      expect(hostileOwned.status).toBe(401);
+      expect(hostileShared.status).toBe(401);
+      expect(nonMember.status).toBe(401);
+      expect(collaboratorToUser.status).toBe(401);
+      expect(collaboratorToTeam.status).toBe(401);
+      expect(ownedKept.body).toMatchObject({ userId: seed.user.id, teamId: null });
+      expect(sharedKept.body).toMatchObject({ userId: null, teamId: team.id });
+      expect(owner.status).toBe(200);
+      expect(owner.body).toMatchObject({
+        id: ownedWebsite.id,
+        userId: null,
+        teamId: destination.id,
+      });
+    } finally {
+      await deleteWebsite(admin, ownedWebsite.id);
+      if (sharedId) {
+        await deleteWebsite(admin, sharedId);
+      }
+
+      await deleteTeam(admin, destination.id);
+      await deleteTeam(admin, team.id);
+    }
+  });
+
   test('DELETE /api/websites/{websiteId} deletes a website', async ({ admin, user }) => {
     const denied = await user.del(`/api/websites/${teamWebsiteId}`);
     const response = await admin.del(`/api/websites/${websiteId}`);
