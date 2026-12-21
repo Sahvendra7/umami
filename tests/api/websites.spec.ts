@@ -417,6 +417,34 @@ test.describe('Websites', () => {
     }
   });
 
+  test('GET /api/websites/{websiteId}/values is limited to the owner and team members', async ({
+    admin,
+    user,
+    viewer,
+    seed,
+  }) => {
+    // `user` owns website2 and is a team member; admin would bypass both permission checks.
+    const teamWebsite = await createWebsite(admin, { teamId: seed.team.id });
+
+    try {
+      const valuesPath = (websiteId: string) => `/api/websites/${websiteId}/values`;
+      // The query is validated before the permission check.
+      const query = { params: dateRange(seed, { type: 'path' }) };
+
+      const hostileOwned = await viewer.get(valuesPath(seed.website2.id), query);
+      const hostileTeam = await viewer.get(valuesPath(teamWebsite.id), query);
+      const owner = await user.get(valuesPath(seed.website2.id), query);
+      const collaborator = await user.get(valuesPath(teamWebsite.id), query);
+
+      expect(hostileOwned.status).toBe(401);
+      expect(hostileTeam.status).toBe(401);
+      expect(owner.status).toBe(200);
+      expect(collaborator.status).toBe(200);
+    } finally {
+      await deleteWebsite(admin, teamWebsite.id);
+    }
+  });
+
   test('GET /api/websites/{websiteId}/metrics is limited to the owner and team members', async ({
     admin,
     user,
