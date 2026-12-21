@@ -311,6 +311,36 @@ test.describe('Shares', () => {
     websiteShareId = response.body.id;
   });
 
+  test('POST /api/websites/{websiteId}/shares is limited to the owner and team members', async ({
+    admin,
+    user,
+    viewer,
+    seed,
+  }) => {
+    // Admins bypass the update check, so the personal website belongs to a regular user.
+    const owned = await createWebsite(user);
+    extraWebsiteIds.push(owned.id);
+    const team = await createWebsite(admin, { teamId: seed.team.id });
+    extraWebsiteIds.push(team.id);
+    const name = uniqueName('update-share');
+
+    const hostileOwned = await viewer.post(`/api/websites/${owned.id}/shares`, { name });
+    const hostileTeam = await viewer.post(`/api/websites/${team.id}/shares`, { name });
+    const owner = await user.post(`/api/websites/${owned.id}/shares`, { name });
+    const collaborator = await user.post(`/api/websites/${team.id}/shares`, { name });
+
+    expect(hostileOwned.status).toBe(401);
+    expect(hostileTeam.status).toBe(401);
+    expect(owner.status).toBe(200);
+    expect(owner.body).toMatchObject({ entityId: owned.id, name });
+    expect(collaborator.status).toBe(200);
+    expect(collaborator.body).toMatchObject({ entityId: team.id, name });
+
+    for (const id of [owner.body.id, collaborator.body.id]) {
+      expect((await admin.del(`/api/share/id/${id}`)).status).toBe(200);
+    }
+  });
+
   test('share parameters gate which sections a share token may access', async ({
     admin,
     api,
