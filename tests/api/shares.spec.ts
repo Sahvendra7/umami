@@ -247,6 +247,49 @@ test.describe('Shares', () => {
     expect(shared.status).toBe(401);
   });
 
+  test('GET /api/websites/{websiteId}/shares is limited to the owner and team members', async ({
+    admin,
+    user,
+    viewer,
+    seed,
+  }) => {
+    // Admins bypass the view check, so the personal website belongs to a regular user.
+    const owned = await createWebsite(user);
+    const team = await createWebsite(admin, { teamId: seed.team.id });
+    const shareIds: string[] = [];
+
+    try {
+      for (const id of [owned.id, team.id]) {
+        const created = await admin.post(`/api/websites/${id}/shares`, {
+          name: uniqueName('view-share'),
+        });
+
+        expect(created.status).toBe(200);
+        shareIds.push(created.body.id);
+      }
+
+      const [ownedShareId, teamShareId] = shareIds;
+      const owner = await user.get(`/api/websites/${owned.id}/shares`);
+      const collaborator = await user.get(`/api/websites/${team.id}/shares`);
+      const hostileOwned = await viewer.get(`/api/websites/${owned.id}/shares`);
+      const hostileTeam = await viewer.get(`/api/websites/${team.id}/shares`);
+
+      expect(owner.status).toBe(200);
+      expect(owner.body.data.map((s: any) => s.id)).toContain(ownedShareId);
+      expect(collaborator.status).toBe(200);
+      expect(collaborator.body.data.map((s: any) => s.id)).toContain(teamShareId);
+      expect(hostileOwned.status).toBe(401);
+      expect(hostileTeam.status).toBe(401);
+    } finally {
+      for (const id of shareIds) {
+        await admin.del(`/api/share/id/${id}`);
+      }
+
+      await deleteWebsite(admin, owned.id);
+      await deleteWebsite(admin, team.id);
+    }
+  });
+
   test('POST /api/websites/{websiteId}/shares creates a website share', async ({ admin, user }) => {
     const name = uniqueName('site-share');
     const response = await admin.post(`/api/websites/${websiteId}/shares`, { name });
