@@ -534,3 +534,38 @@ test('DELETE /api/teams/{teamId}/users/{userId} is limited to the team owner', a
     await deleteTeam(user, team.id);
   }
 });
+
+test('DELETE /api/teams/{teamId}/users/{userId} rejects a parent swap and keeps the owner team member', async ({
+  admin,
+  user,
+  viewer,
+  seed,
+}) => {
+  // `viewer` is view-only and cannot create teams, so the admin creates its own team.
+  const ownerTeam = await createTeam(user);
+  const hostileTeam = await createTeam(admin, { ownerId: seed.viewer.id });
+
+  try {
+    const joined = await user.post(`/api/teams/${ownerTeam.id}/users`, {
+      userId: seed.admin.id,
+      role: 'team-member',
+    });
+    // The hostile caller's own teamId with a member that only belongs to the owner's team.
+    const swapped = await viewer.del(`/api/teams/${hostileTeam.id}/users/${seed.admin.id}`);
+    const member = await user.get(`/api/teams/${ownerTeam.id}/users/${seed.admin.id}`);
+
+    expect(joined.status).toBe(200);
+    expect([400, 401, 404]).toContain(swapped.status);
+    expect(swapped.body).not.toEqual({ ok: true });
+    // The owner's member is unchanged.
+    expect(member.status).toBe(200);
+    expect(member.body).toMatchObject({
+      teamId: ownerTeam.id,
+      userId: seed.admin.id,
+      role: 'team-member',
+    });
+  } finally {
+    await deleteTeam(admin, hostileTeam.id);
+    await deleteTeam(user, ownerTeam.id);
+  }
+});
