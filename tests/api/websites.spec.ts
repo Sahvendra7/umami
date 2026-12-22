@@ -3493,4 +3493,79 @@ test.describe('Websites', () => {
       await deleteUser(admin, created.id);
     }
   });
+
+  test('DELETE /api/websites/{websiteId}/sessions/{sessionId} denies a view-only user even with a team manager role', async ({
+    admin,
+    api,
+    seed,
+  }) => {
+    test.skip(seed.db === 'clickhouse', 'Session deletion requires relational storage');
+
+    const created = await createUser(admin);
+    const team = await createTeam(admin);
+    let sharedId = '';
+
+    try {
+      const joined = await admin.post(`/api/teams/${team.id}/users`, {
+        userId: created.id,
+        role: ROLES.teamManager,
+      });
+      const demoted = await admin.post(`/api/users/${created.id}`, { role: ROLES.viewOnly });
+
+      expect(joined.status).toBe(200);
+      expect(demoted.status).toBe(200);
+      expect(demoted.body).toMatchObject({ id: created.id, role: ROLES.viewOnly });
+
+      sharedId = (await createWebsite(admin, { teamId: team.id })).id;
+
+      const sent = await api.post('/api/send', {
+        type: 'event',
+        payload: {
+          website: sharedId,
+          hostname: 'x.test',
+          url: '/',
+          ip: '10.0.9.23',
+          userAgent: PERSONAS[0].userAgent,
+        },
+      });
+
+      expect(sent.status).toBe(200);
+
+      let sessionId = '';
+      await expect
+        .poll(
+          async () => {
+            const sessions = await admin.get(`/api/websites/${sharedId}/sessions`, {
+              params: { startAt: Date.now() - 60 * 60 * 1000, endAt: Date.now() },
+            });
+            sessionId = sessions.body?.data?.[0]?.id ?? '';
+            return sessionId;
+          },
+          { timeout: 15_000 },
+        )
+        .not.toBe('');
+
+      const viewOnly = api.bearer(
+        await login(api, { username: created.username, password: created.password }),
+      );
+
+      const sessionPath = `/api/websites/${sharedId}/sessions/${sessionId}`;
+      const before = await admin.get(sessionPath);
+      const denied = await viewOnly.del(sessionPath);
+      const after = await admin.get(sessionPath);
+
+      expect(before.status).toBe(200);
+      expect(denied.status).toBe(401);
+      // The session is unchanged.
+      expect(after.status).toBe(200);
+      expect(after.body).toEqual(before.body);
+    } finally {
+      if (sharedId) {
+        await deleteWebsite(admin, sharedId);
+      }
+
+      await deleteTeam(admin, team.id);
+      await deleteUser(admin, created.id);
+    }
+  });
 });
