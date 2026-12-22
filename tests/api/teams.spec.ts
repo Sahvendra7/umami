@@ -1289,3 +1289,64 @@ test('GET /api/teams/{teamId}/users denies a manager that was removed from the t
     await deleteUser(admin, created.id);
   }
 });
+
+test('POST /api/teams/{teamId}/users denies a manager that was removed from the team and keeps the team', async ({
+  admin,
+  api,
+}) => {
+  const created = await createUser(admin);
+  const first = await createUser(admin);
+  const second = await createUser(admin);
+  const team = await createTeam(admin);
+
+  try {
+    const joined = await admin.post(`/api/teams/${team.id}/users`, {
+      userId: created.id,
+      role: ROLES.teamManager,
+    });
+
+    expect(joined.status).toBe(200);
+
+    const exMember = api.bearer(
+      await login(api, { username: created.username, password: created.password }),
+    );
+
+    // While still a manager the same login can add a member.
+    const asMember = await exMember.post(`/api/teams/${team.id}/users`, {
+      userId: first.id,
+      role: ROLES.teamMember,
+    });
+
+    expect(asMember.status).toBe(200);
+    expect(asMember.body).toMatchObject({ teamId: team.id, userId: first.id });
+
+    const removed = await admin.del(`/api/teams/${team.id}/users/${created.id}`);
+    const beforeTeam = await admin.get(`/api/teams/${team.id}`);
+    const beforeUsers = await admin.get(`/api/teams/${team.id}/users`);
+    const denied = await exMember.post(`/api/teams/${team.id}/users`, {
+      userId: second.id,
+      role: ROLES.teamMember,
+    });
+    const afterTeam = await admin.get(`/api/teams/${team.id}`);
+    const afterUsers = await admin.get(`/api/teams/${team.id}/users`);
+
+    expect(removed.status).toBe(200);
+    expect(beforeTeam.status).toBe(200);
+    expect(beforeUsers.status).toBe(200);
+    expect(beforeUsers.body.data.map((m: any) => m.user.id)).not.toContain(created.id);
+    expect(beforeUsers.body.data.map((m: any) => m.user.id)).not.toContain(second.id);
+    expect(denied.status).toBe(401);
+    expect(denied.body).not.toMatchObject({ teamId: team.id });
+    // The team and its users are unchanged: nobody was added.
+    expect(afterTeam.status).toBe(200);
+    expect(afterTeam.body).toEqual(beforeTeam.body);
+    expect(afterUsers.status).toBe(200);
+    expect(afterUsers.body).toEqual(beforeUsers.body);
+    expect(afterUsers.body.data.map((m: any) => m.user.id)).not.toContain(second.id);
+  } finally {
+    await deleteTeam(admin, team.id);
+    await deleteUser(admin, second.id);
+    await deleteUser(admin, first.id);
+    await deleteUser(admin, created.id);
+  }
+});
