@@ -2413,6 +2413,84 @@ test.describe('Websites', () => {
     }
   });
 
+  test('POST /api/websites/{websiteId}/funnels/{funnelId} denies an attacker who owns the swapped-in parent website', async ({
+    admin,
+    api,
+    user,
+  }) => {
+    const attackerUser = await createUser(admin);
+    let attackerWebsiteId = '';
+    let ownerWebsiteId = '';
+
+    try {
+      const attacker = api.bearer(
+        await login(api, { username: attackerUser.username, password: attackerUser.password }),
+      );
+
+      attackerWebsiteId = (await createWebsite(attacker)).id;
+      ownerWebsiteId = (await createWebsite(user)).id;
+
+      // The attacker really controls its own parent: it can read the website it created.
+      const ownParent = await attacker.get(`/api/websites/${attackerWebsiteId}`);
+
+      expect(ownParent.status).toBe(200);
+
+      const definition = (window: number) => ({
+        name: uniqueName('funnel'),
+        parameters: {
+          window,
+          steps: [
+            { type: 'path', value: '/' },
+            { type: 'path', value: '/pricing' },
+          ],
+        },
+      });
+      const created = await user.post(`/api/websites/${ownerWebsiteId}/funnels`, definition(60));
+      const { id: funnelId, name } = assertStatus(created, 200, 'create funnel').body;
+      const ownerPath = `/api/websites/${ownerWebsiteId}/funnels/${funnelId}`;
+      const owned = await user.get(ownerPath);
+
+      expect(owned.status).toBe(200);
+
+      // The attacker can write funnels on its own website, so only the swapped parent is at issue.
+      const ownFunnel = await attacker.post(
+        `/api/websites/${attackerWebsiteId}/funnels`,
+        definition(60),
+      );
+
+      assertStatus(ownFunnel, 200, 'create attacker funnel');
+
+      const swapped = await attacker.post(
+        `/api/websites/${attackerWebsiteId}/funnels/${funnelId}`,
+        definition(30),
+      );
+
+      expect([401, 404]).toContain(swapped.status);
+      expect(swapped.text).not.toContain(name);
+      expect(swapped.text).not.toContain(ownerWebsiteId);
+
+      // The owner's funnel is unchanged after the denied write.
+      const after = await user.get(ownerPath);
+
+      expect(after.status).toBe(200);
+      expect(after.body).toEqual(owned.body);
+      expect(after.body).toMatchObject({
+        id: funnelId,
+        websiteId: ownerWebsiteId,
+        name,
+        parameters: { window: 60 },
+      });
+    } finally {
+      for (const id of [attackerWebsiteId, ownerWebsiteId]) {
+        if (id) {
+          await deleteWebsite(admin, id);
+        }
+      }
+
+      await deleteUser(admin, attackerUser.id);
+    }
+  });
+
   test('GET /api/websites/{websiteId}/funnels/{funnelId}/breakdown is limited to the owner and team members', async ({
     admin,
     user,
