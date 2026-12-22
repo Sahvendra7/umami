@@ -491,6 +491,72 @@ test.describe('Annotations', () => {
     }
   });
 
+  test('POST /api/websites/{websiteId}/annotations/{annotationId} denies an attacker who owns the swapped-in parent website', async ({
+    admin,
+    user,
+    api,
+  }) => {
+    const attackerUser = await createUser(admin);
+    let ownerWebsiteId = '';
+    let attackerWebsiteId = '';
+
+    try {
+      const attacker = api.bearer(
+        await login(api, { username: attackerUser.username, password: attackerUser.password }),
+      );
+
+      ownerWebsiteId = (await createWebsite(user)).id;
+      attackerWebsiteId = (await createWebsite(attacker)).id;
+
+      const data = { date: date.toISOString(), note: uniqueName('note') };
+
+      // The attacker really controls its own parent: it can create and update an annotation there.
+      const own = await attacker.post(`/api/websites/${attackerWebsiteId}/annotations`, data);
+      expect(own.status).toBe(200);
+
+      const attackerPath = `/api/websites/${attackerWebsiteId}/annotations/${own.body.id}`;
+      const attackerUpdate = await attacker.post(attackerPath, {
+        ...data,
+        note: uniqueName('own-changed'),
+      });
+      expect(attackerUpdate.status).toBe(200);
+
+      const ownerAnnotation = await user.post(`/api/websites/${ownerWebsiteId}/annotations`, data);
+      expect(ownerAnnotation.status).toBe(200);
+
+      const ownerAnnotationId = ownerAnnotation.body.id;
+      const ownerAnnotationPath = `/api/websites/${ownerWebsiteId}/annotations/${ownerAnnotationId}`;
+      const change = { ...data, note: uniqueName('changed') };
+
+      const swapped = await attacker.post(
+        `/api/websites/${attackerWebsiteId}/annotations/${ownerAnnotationId}`,
+        change,
+      );
+
+      expect([401, 404]).toContain(swapped.status);
+      expect(swapped.text).not.toContain(change.note);
+      expect(swapped.text).not.toContain(ownerAnnotationId);
+
+      // The owner's annotation is unchanged after the denied write.
+      const after = await user.get(ownerAnnotationPath);
+
+      expect(after.status).toBe(200);
+      expect(after.body).toMatchObject({
+        id: ownerAnnotationId,
+        websiteId: ownerWebsiteId,
+        note: data.note,
+      });
+    } finally {
+      for (const id of [ownerWebsiteId, attackerWebsiteId]) {
+        if (id) {
+          await deleteWebsite(admin, id);
+        }
+      }
+
+      await deleteUser(admin, attackerUser.id);
+    }
+  });
+
   test('POST /api/websites/{websiteId}/annotations/{annotationId} is limited to the owner and team members', async ({
     admin,
     user,
