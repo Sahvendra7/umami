@@ -1,8 +1,18 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test } from './fixtures';
-import { ENTITY_TYPE, UNKNOWN_UUID } from './helpers/constants';
+import { login } from './helpers/auth';
+import { ENTITY_TYPE, ROLES, UNKNOWN_UUID } from './helpers/constants';
 import { dateRange } from './helpers/dates';
-import { createPixel, deletePixel, uniqueName, uniqueSlug } from './helpers/entities';
+import {
+  createPixel,
+  createTeam,
+  createUser,
+  deletePixel,
+  deleteTeam,
+  deleteUser,
+  uniqueName,
+  uniqueSlug,
+} from './helpers/entities';
 
 test.describe('Pixels', () => {
   test.describe.configure({ mode: 'serial' });
@@ -149,6 +159,52 @@ test.describe('Pixels', () => {
     expect(collaborator.body).toMatchObject({ id: team.id, teamId: seed.team.id });
     expect(hostilePersonal.status).toBe(401);
     expect(hostileTeam.status).toBe(401);
+  });
+
+  test('GET /api/pixels/{pixelId} denies a user removed from the team', async ({ admin, api }) => {
+    const created = await createUser(admin);
+    const team = await createTeam(admin);
+    let teamPixelId = '';
+
+    try {
+      const joined = await admin.post(`/api/teams/${team.id}/users`, {
+        userId: created.id,
+        role: ROLES.teamManager,
+      });
+      expect(joined.status).toBe(200);
+
+      const pixel = await createPixel(admin, { teamId: team.id });
+      teamPixelId = pixel.id;
+
+      const teamMember = api.bearer(
+        await login(api, { username: created.username, password: created.password }),
+      );
+
+      const before = await teamMember.get(`/api/pixels/${teamPixelId}`);
+      expect(before.status).toBe(200);
+      expect(before.body).toMatchObject({ id: teamPixelId, teamId: team.id });
+
+      const removed = await admin.del(`/api/teams/${team.id}/users/${created.id}`);
+      expect(removed.status).toBe(200);
+
+      const afterGet = await teamMember.get(`/api/pixels/${teamPixelId}`);
+      expect(afterGet.status).toBe(401);
+
+      const update = await teamMember.post(`/api/pixels/${teamPixelId}`, {
+        name: uniqueName('updated'),
+      });
+      expect(update.status).toBe(401);
+
+      const after = await admin.get(`/api/pixels/${teamPixelId}`);
+      expect(after.status).toBe(200);
+      expect(after.body.name).toBe(pixel.name);
+    } finally {
+      if (teamPixelId) {
+        await deletePixel(admin, teamPixelId);
+      }
+      await deleteTeam(admin, team.id);
+      await deleteUser(admin, created.id);
+    }
   });
 
   test('POST /api/pixels/{pixelId} updates a pixel', async ({ admin, user, seed }) => {
