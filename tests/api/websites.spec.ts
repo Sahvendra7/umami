@@ -1508,6 +1508,60 @@ test.describe('Websites', () => {
     }
   });
 
+  test('POST /api/websites/{websiteId}/goals/{goalId} denies a hostile user swapping in another parent website', async ({
+    admin,
+    user,
+    viewer,
+    seed,
+  }) => {
+    // The viewer owns nothing, so its "own" parents are websites it has no access to. Deleting the
+    // throwaway websites also removes the goals created on them.
+    let personalWebsiteId = '';
+    let otherWebsiteId = '';
+
+    try {
+      personalWebsiteId = (await createWebsite(user)).id;
+      otherWebsiteId = (await createWebsite(admin)).id;
+
+      const parameters = { type: 'path', value: '/' };
+      const created = await user.post(`/api/websites/${personalWebsiteId}/goals`, {
+        name: uniqueName('goal'),
+        parameters,
+      });
+      const { id: goalId, name } = assertStatus(created, 200, 'create goal').body;
+      const ownedPath = `/api/websites/${personalWebsiteId}/goals/${goalId}`;
+      const hostileName = uniqueName('hostile');
+
+      for (const parentId of [seed.website.id, otherWebsiteId, UNKNOWN_UUID]) {
+        const swapped = await viewer.post(`/api/websites/${parentId}/goals/${goalId}`, {
+          name: hostileName,
+          parameters: { type: 'path', value: '/hostile' },
+        });
+
+        expect([401, 404]).toContain(swapped.status);
+        expect(swapped.text).not.toContain(name);
+      }
+
+      // The owner's goal is unchanged after the denied writes.
+      const after = await user.get(ownedPath);
+
+      expect(after.status).toBe(200);
+      expect(after.body).toMatchObject({
+        id: goalId,
+        websiteId: personalWebsiteId,
+        name,
+        parameters,
+      });
+      expect(after.body.name).not.toBe(hostileName);
+    } finally {
+      for (const id of [personalWebsiteId, otherWebsiteId]) {
+        if (id) {
+          await deleteWebsite(admin, id);
+        }
+      }
+    }
+  });
+
   test('DELETE /api/websites/{websiteId}/goals/{goalId} denies a hostile user swapping in another parent website', async ({
     admin,
     user,
