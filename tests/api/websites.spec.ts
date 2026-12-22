@@ -2608,6 +2608,73 @@ test.describe('Websites', () => {
     }
   });
 
+  test('GET /api/websites/{websiteId}/funnels/{funnelId}/breakdown denies an attacker who owns the swapped-in parent website', async ({
+    admin,
+    api,
+    user,
+    seed,
+  }) => {
+    const attackerUser = await createUser(admin);
+    let attackerWebsiteId = '';
+    let ownerWebsiteId = '';
+
+    try {
+      const attacker = api.bearer(
+        await login(api, { username: attackerUser.username, password: attackerUser.password }),
+      );
+
+      attackerWebsiteId = (await createWebsite(attacker)).id;
+      ownerWebsiteId = (await createWebsite(user)).id;
+
+      // The attacker really controls its own parent: it can read the website it created.
+      const ownParent = await attacker.get(`/api/websites/${attackerWebsiteId}`);
+
+      expect(ownParent.status).toBe(200);
+
+      const created = await user.post(`/api/websites/${ownerWebsiteId}/funnels`, {
+        name: uniqueName('funnel'),
+        parameters: {
+          window: 60,
+          steps: [
+            { type: 'path', value: '/' },
+            { type: 'path', value: '/pricing' },
+          ],
+        },
+      });
+      const { id: funnelId, name } = assertStatus(created, 200, 'create funnel').body;
+      const ownerPath = `/api/websites/${ownerWebsiteId}/funnels/${funnelId}`;
+      const owned = await user.get(ownerPath);
+
+      expect(owned.status).toBe(200);
+
+      // The query is validated before the permission check.
+      const query = { params: dateRange(seed, { field: 'browser' }) };
+      const swapped = await attacker.get(
+        `/api/websites/${attackerWebsiteId}/funnels/${funnelId}/breakdown`,
+        query,
+      );
+
+      expect([401, 404]).toContain(swapped.status);
+      expect(swapped.text).not.toContain(name);
+      expect(swapped.text).not.toContain(ownerWebsiteId);
+
+      // The owner's funnel is unchanged after the denied read.
+      const after = await user.get(ownerPath);
+
+      expect(after.status).toBe(200);
+      expect(after.body).toEqual(owned.body);
+      expect(after.body).toMatchObject({ id: funnelId, websiteId: ownerWebsiteId, name });
+    } finally {
+      for (const id of [attackerWebsiteId, ownerWebsiteId]) {
+        if (id) {
+          await deleteWebsite(admin, id);
+        }
+      }
+
+      await deleteUser(admin, attackerUser.id);
+    }
+  });
+
   test('GET /api/websites/{websiteId}/funnels/{funnelId}/chart is limited to the owner and team members', async ({
     admin,
     user,
