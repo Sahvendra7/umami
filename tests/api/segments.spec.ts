@@ -1,7 +1,7 @@
 import { expect, test } from './fixtures';
 import { UNKNOWN_UUID } from './helpers/constants';
 import { dateRange } from './helpers/dates';
-import { createWebsite, deleteWebsite, uniqueName } from './helpers/entities';
+import { assertStatus, createWebsite, deleteWebsite, uniqueName } from './helpers/entities';
 
 test.describe('Segments', () => {
   test.describe.configure({ mode: 'serial' });
@@ -163,6 +163,57 @@ test.describe('Segments', () => {
     expect(response.body).toMatchObject({ id: segmentId, websiteId, type: 'segment', parameters });
     expect(denied.status).toBe(401);
     expect(unknown.status).toBe(404);
+  });
+
+  test('GET /api/websites/{websiteId}/segments/{segmentId} denies a hostile user swapping in another parent website', async ({
+    admin,
+    user,
+    viewer,
+    seed,
+  }) => {
+    // The viewer owns nothing, so its "own" parents are websites it has no access to. Deleting the
+    // throwaway websites also removes the segments created on them.
+    let personalWebsiteId = '';
+    let otherWebsiteId = '';
+
+    try {
+      personalWebsiteId = (await createWebsite(user)).id;
+      otherWebsiteId = (await createWebsite(admin)).id;
+
+      const created = await user.post(`/api/websites/${personalWebsiteId}/segments`, {
+        type: 'segment',
+        name: uniqueName('segment'),
+        parameters,
+      });
+      const { id: ownedSegmentId, name } = assertStatus(created, 200, 'create segment').body;
+      const ownedPath = `/api/websites/${personalWebsiteId}/segments/${ownedSegmentId}`;
+
+      for (const parentId of [seed.website.id, otherWebsiteId, UNKNOWN_UUID]) {
+        const swapped = await viewer.get(`/api/websites/${parentId}/segments/${ownedSegmentId}`);
+
+        expect([401, 404]).toContain(swapped.status);
+        expect(swapped.text).not.toContain(name);
+        expect(swapped.text).not.toContain(ownedSegmentId);
+      }
+
+      // The owner's segment is unchanged after the denied reads.
+      const after = await user.get(ownedPath);
+
+      expect(after.status).toBe(200);
+      expect(after.body).toMatchObject({
+        id: ownedSegmentId,
+        websiteId: personalWebsiteId,
+        type: 'segment',
+        name,
+        parameters,
+      });
+    } finally {
+      for (const id of [personalWebsiteId, otherWebsiteId]) {
+        if (id) {
+          await deleteWebsite(admin, id);
+        }
+      }
+    }
   });
 
   test('POST /api/websites/{websiteId}/segments/{segmentId} updates a segment', async ({
