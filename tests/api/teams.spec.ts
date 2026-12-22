@@ -1237,6 +1237,65 @@ test('GET /api/teams/{teamId}/pixels denies a manager that was removed from the 
   }
 });
 
+test('GET /api/teams/{teamId}/websites denies a manager that was removed from the team and keeps the team', async ({
+  admin,
+  api,
+}) => {
+  const created = await createUser(admin);
+  const team = await createTeam(admin);
+  let websiteId = '';
+
+  try {
+    const joined = await admin.post(`/api/teams/${team.id}/users`, {
+      userId: created.id,
+      role: ROLES.teamManager,
+    });
+    const website = await createWebsite(admin, { teamId: team.id });
+
+    expect(joined.status).toBe(200);
+
+    websiteId = website.id;
+
+    const exMember = api.bearer(
+      await login(api, { username: created.username, password: created.password }),
+    );
+
+    // While still a member the same login can list the team websites.
+    const asMember = await exMember.get(`/api/teams/${team.id}/websites`);
+
+    expect(asMember.status).toBe(200);
+    expect(asMember.body.data.map((w: any) => w.id)).toContain(websiteId);
+
+    const removed = await admin.del(`/api/teams/${team.id}/users/${created.id}`);
+    const beforeTeam = await admin.get(`/api/teams/${team.id}`);
+    const beforeWebsites = await admin.get(`/api/teams/${team.id}/websites`);
+    const denied = await exMember.get(`/api/teams/${team.id}/websites`);
+    const deniedWrite = await exMember.post(`/api/teams/${team.id}`, {
+      name: uniqueName('ex-member'),
+    });
+    const afterTeam = await admin.get(`/api/teams/${team.id}`);
+    const afterWebsites = await admin.get(`/api/teams/${team.id}/websites`);
+
+    expect(removed.status).toBe(200);
+    expect(beforeTeam.status).toBe(200);
+    expect(beforeWebsites.status).toBe(200);
+    expect(denied.status).toBe(401);
+    expect(denied.body).not.toHaveProperty('data');
+    expect(deniedWrite.status).toBe(401);
+    // The team and its websites are unchanged.
+    expect(afterTeam.status).toBe(200);
+    expect(afterTeam.body).toEqual(beforeTeam.body);
+    expect(afterWebsites.status).toBe(200);
+    expect(afterWebsites.body).toEqual(beforeWebsites.body);
+  } finally {
+    if (websiteId) {
+      await deleteWebsite(admin, websiteId);
+    }
+    await deleteTeam(admin, team.id);
+    await deleteUser(admin, created.id);
+  }
+});
+
 test('GET /api/teams/{teamId}/users denies a manager that was removed from the team and keeps the team', async ({
   admin,
   api,
