@@ -1049,3 +1049,68 @@ test('POST /api/teams/{teamId} denies a manager that was removed from the team a
     await deleteUser(admin, created.id);
   }
 });
+
+test('GET /api/teams/{teamId}/boards denies a manager that was removed from the team and keeps the team', async ({
+  admin,
+  api,
+}) => {
+  const created = await createUser(admin);
+  const team = await createTeam(admin);
+  let boardId = '';
+
+  try {
+    const joined = await admin.post(`/api/teams/${team.id}/users`, {
+      userId: created.id,
+      role: ROLES.teamManager,
+    });
+    const board = await admin.post('/api/boards', {
+      type: 'mixed',
+      name: uniqueName('team-board'),
+      description: '',
+      teamId: team.id,
+    });
+
+    expect(joined.status).toBe(200);
+    expect(board.status).toBe(200);
+
+    boardId = board.body.id;
+
+    const exMember = api.bearer(
+      await login(api, { username: created.username, password: created.password }),
+    );
+
+    // While still a member the same login can list the team boards.
+    const asMember = await exMember.get(`/api/teams/${team.id}/boards`);
+
+    expect(asMember.status).toBe(200);
+    expect(asMember.body.data.map((b: any) => b.id)).toContain(boardId);
+
+    const removed = await admin.del(`/api/teams/${team.id}/users/${created.id}`);
+    const beforeTeam = await admin.get(`/api/teams/${team.id}`);
+    const beforeBoards = await admin.get(`/api/teams/${team.id}/boards`);
+    const denied = await exMember.get(`/api/teams/${team.id}/boards`);
+    const deniedWrite = await exMember.post(`/api/teams/${team.id}`, {
+      name: uniqueName('ex-member'),
+    });
+    const afterTeam = await admin.get(`/api/teams/${team.id}`);
+    const afterBoards = await admin.get(`/api/teams/${team.id}/boards`);
+
+    expect(removed.status).toBe(200);
+    expect(beforeTeam.status).toBe(200);
+    expect(beforeBoards.status).toBe(200);
+    expect(denied.status).toBe(401);
+    expect(denied.body).not.toHaveProperty('data');
+    expect(deniedWrite.status).toBe(401);
+    // The team and its boards are unchanged.
+    expect(afterTeam.status).toBe(200);
+    expect(afterTeam.body).toEqual(beforeTeam.body);
+    expect(afterBoards.status).toBe(200);
+    expect(afterBoards.body).toEqual(beforeBoards.body);
+  } finally {
+    if (boardId) {
+      await admin.del(`/api/boards/${boardId}`);
+    }
+    await deleteTeam(admin, team.id);
+    await deleteUser(admin, created.id);
+  }
+});
