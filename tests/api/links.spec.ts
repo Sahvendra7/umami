@@ -1,8 +1,18 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test } from './fixtures';
-import { ENTITY_TYPE, UNKNOWN_UUID } from './helpers/constants';
+import { login } from './helpers/auth';
+import { ENTITY_TYPE, ROLES, UNKNOWN_UUID } from './helpers/constants';
 import { dateRange } from './helpers/dates';
-import { createLink, deleteLink, uniqueName, uniqueSlug } from './helpers/entities';
+import {
+  createLink,
+  createTeam,
+  createUser,
+  deleteLink,
+  deleteTeam,
+  deleteUser,
+  uniqueName,
+  uniqueSlug,
+} from './helpers/entities';
 
 test.describe('Links', () => {
   test.describe.configure({ mode: 'serial' });
@@ -164,6 +174,52 @@ test.describe('Links', () => {
     } finally {
       await deleteLink(user, owned.id);
       await deleteLink(admin, shared.id);
+    }
+  });
+
+  test('GET /api/links/{linkId} denies a user removed from the team', async ({ admin, api }) => {
+    const created = await createUser(admin);
+    const team = await createTeam(admin);
+    let teamLinkId = '';
+
+    try {
+      const joined = await admin.post(`/api/teams/${team.id}/users`, {
+        userId: created.id,
+        role: ROLES.teamManager,
+      });
+      expect(joined.status).toBe(200);
+
+      const link = await createLink(admin, { teamId: team.id });
+      teamLinkId = link.id;
+
+      const teamMember = api.bearer(
+        await login(api, { username: created.username, password: created.password }),
+      );
+
+      const before = await teamMember.get(`/api/links/${teamLinkId}`);
+      expect(before.status).toBe(200);
+      expect(before.body).toMatchObject({ id: teamLinkId, teamId: team.id });
+
+      const removed = await admin.del(`/api/teams/${team.id}/users/${created.id}`);
+      expect(removed.status).toBe(200);
+
+      const afterGet = await teamMember.get(`/api/links/${teamLinkId}`);
+      expect(afterGet.status).toBe(401);
+
+      const update = await teamMember.post(`/api/links/${teamLinkId}`, {
+        name: uniqueName('updated'),
+      });
+      expect(update.status).toBe(401);
+
+      const after = await admin.get(`/api/links/${teamLinkId}`);
+      expect(after.status).toBe(200);
+      expect(after.body.name).toBe(link.name);
+    } finally {
+      if (teamLinkId) {
+        await deleteLink(admin, teamLinkId);
+      }
+      await deleteTeam(admin, team.id);
+      await deleteUser(admin, created.id);
     }
   });
 
