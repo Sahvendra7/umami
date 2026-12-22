@@ -290,6 +290,52 @@ test.describe('Sessions', () => {
     expect(denied.status).toBe(401);
   });
 
+  test('GET /api/websites/{websiteId}/sessions/{sessionId}/properties denies a hostile user swapping in another parent website', async ({
+    admin,
+    viewer,
+    seed,
+  }) => {
+    // The viewer owns nothing, so its "own" parents are websites it has no access to.
+    let otherWebsiteId = '';
+
+    try {
+      otherWebsiteId = (await createWebsite(admin)).id;
+
+      const ownedPath = `/api/websites/${seed.website.id}/sessions/${identifiedSessionId}/properties`;
+      const before = await admin.get(ownedPath);
+
+      expect(before.status).toBe(200);
+      expect(before.body.length).toBeGreaterThan(0);
+
+      for (const parentId of [otherWebsiteId, UNKNOWN_UUID]) {
+        const swapped = await viewer.get(
+          `/api/websites/${parentId}/sessions/${identifiedSessionId}/properties`,
+        );
+
+        // Denied, or scoped to the swapped parent and therefore empty.
+        expect([200, 401, 404]).toContain(swapped.status);
+        if (swapped.status === 200) {
+          expect(swapped.body).toEqual([]);
+        }
+        for (const row of before.body) {
+          if (row.stringValue) {
+            expect(swapped.text).not.toContain(row.stringValue);
+          }
+        }
+      }
+
+      // The owner's session properties are still readable and unchanged after the denied reads.
+      const after = await admin.get(ownedPath);
+
+      expect(after.status).toBe(200);
+      expect(after.body).toEqual(before.body);
+    } finally {
+      if (otherWebsiteId) {
+        await deleteWebsite(admin, otherWebsiteId);
+      }
+    }
+  });
+
   test('GET /api/websites/{websiteId}/sessions/stats returns session totals', async ({
     admin,
     share,
