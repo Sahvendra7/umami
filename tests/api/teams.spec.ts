@@ -711,6 +711,59 @@ test('POST /api/teams/{teamId}/users/{userId} rejects a parent swap and keeps th
   }
 });
 
+test('POST /api/teams/{teamId}/users/{userId} rejects a parent swap from an attacker who owns the parent team and keeps the owner team member', async ({
+  admin,
+  api,
+  user,
+  seed,
+}) => {
+  // An ordinary (non view-only) user that really owns the team it sends.
+  const created = await createUser(admin);
+  const attacker = api.bearer(
+    await login(api, { username: created.username, password: created.password }),
+  );
+  const ownerTeam = await createTeam(user);
+  const attackerTeam = await createTeam(attacker);
+
+  try {
+    const joined = await user.post(`/api/teams/${ownerTeam.id}/users`, {
+      userId: seed.admin.id,
+      role: ROLES.teamMember,
+    });
+    // The attacker has write access to its own team: it can add and update a member there.
+    const added = await attacker.post(`/api/teams/${attackerTeam.id}/users`, {
+      userId: seed.user.id,
+      role: ROLES.teamMember,
+    });
+    const own = await attacker.post(`/api/teams/${attackerTeam.id}/users/${seed.user.id}`, {
+      role: ROLES.teamMember,
+    });
+    // The attacker's own teamId with a member that only belongs to the owner's team.
+    const swapped = await attacker.post(`/api/teams/${attackerTeam.id}/users/${seed.admin.id}`, {
+      role: ROLES.teamManager,
+    });
+    const member = await user.get(`/api/teams/${ownerTeam.id}/users/${seed.admin.id}`);
+
+    expect(attackerTeam.teamUser).toMatchObject({ userId: created.id, role: ROLES.teamOwner });
+    expect(joined.status).toBe(200);
+    expect(added.status).toBe(200);
+    expect(own.status).toBe(200);
+    expect([400, 401, 404]).toContain(swapped.status);
+    expect(JSON.stringify(swapped.body ?? null)).not.toContain(ROLES.teamManager);
+    // The owner's member keeps its original role.
+    expect(member.status).toBe(200);
+    expect(member.body).toMatchObject({
+      teamId: ownerTeam.id,
+      userId: seed.admin.id,
+      role: ROLES.teamMember,
+    });
+  } finally {
+    await deleteTeam(attacker, attackerTeam.id);
+    await deleteTeam(user, ownerTeam.id);
+    await deleteUser(admin, created.id);
+  }
+});
+
 test('DELETE /api/teams/{teamId}/users/{userId} is limited to the team owner', async ({
   user,
   viewer,
