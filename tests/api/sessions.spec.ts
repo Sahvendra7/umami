@@ -303,6 +303,42 @@ test.describe('Sessions', () => {
       }
     });
 
+    test('DELETE /api/websites/{websiteId}/sessions/{sessionId} denies a hostile user swapping in another parent website', async ({
+      admin,
+      viewer,
+      seed,
+    }) => {
+      // The viewer owns nothing, so its "own" parents are websites it has no access to.
+      let otherWebsiteId = '';
+
+      try {
+        otherWebsiteId = (await createWebsite(admin)).id;
+
+        const ownedPath = `/api/websites/${websiteId}/sessions/${sessionId}`;
+        const before = await admin.get(ownedPath);
+
+        expect(before.status).toBe(200);
+
+        for (const parentId of [seed.website.id, otherWebsiteId, UNKNOWN_UUID]) {
+          const removed = await viewer.del(`/api/websites/${parentId}/sessions/${sessionId}`);
+
+          expect([401, 404]).toContain(removed.status);
+        }
+
+        // The owner's session is still there and unchanged after the denied deletes.
+        const after = await admin.get(ownedPath);
+
+        expect(after.status).toBe(200);
+        expect(after.body).toMatchObject({ id: sessionId, websiteId });
+        expect(after.body.firstAt).toBe(before.body.firstAt);
+        expect(after.body.lastAt).toBe(before.body.lastAt);
+      } finally {
+        if (otherWebsiteId) {
+          await deleteWebsite(admin, otherWebsiteId);
+        }
+      }
+    });
+
     test('DELETE /api/websites/{websiteId}/sessions/{sessionId} deletes a session', async ({
       admin,
       api,
