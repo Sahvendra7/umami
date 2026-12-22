@@ -1,6 +1,7 @@
 import { expect, test } from './fixtures';
 import { dateRange, TIMEZONE } from './helpers/dates';
 import { createWebsite, deleteWebsite } from './helpers/entities';
+import { UNKNOWN_UUID } from './helpers/constants';
 
 /**
  * Seeded event data on `seed.website` (see seed/dataset.ts):
@@ -166,6 +167,46 @@ test.describe('Event data', () => {
       expect(hostileTeam.status).toBe(401);
     } finally {
       await deleteWebsite(admin, teamWebsite.id);
+    }
+  });
+
+  test('GET /api/websites/{websiteId}/event-data/{eventId} denies a hostile user swapping in another parent website', async ({
+    admin,
+    user,
+    viewer,
+    seed,
+  }) => {
+    let personalWebsiteId = '';
+    let otherWebsiteId = '';
+
+    try {
+      personalWebsiteId = (await createWebsite(user)).id;
+      otherWebsiteId = (await createWebsite(admin)).id;
+
+      const ownedPath = `${base}/event-data/${seed.data.eventId}`;
+      const owned = await admin.get(ownedPath);
+
+      expect(owned.status).toBe(200);
+
+      for (const parentId of [seed.website.id, otherWebsiteId, UNKNOWN_UUID]) {
+        const swapped = `/api/websites/${parentId}/event-data/${seed.data.eventId}`;
+        const read = await viewer.get(swapped);
+
+        expect([401, 404]).toContain(read.status);
+      }
+
+      const after = await admin.get(ownedPath);
+
+      expect(after.status).toBe(200);
+      expect(after.body).toEqual(owned.body);
+    } finally {
+      if (personalWebsiteId) {
+        await deleteWebsite(admin, personalWebsiteId);
+      }
+
+      if (otherWebsiteId) {
+        await deleteWebsite(admin, otherWebsiteId);
+      }
     }
   });
 
