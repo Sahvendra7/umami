@@ -3,10 +3,12 @@ import { login } from './helpers/auth';
 import { ROLES, UNKNOWN_UUID } from './helpers/constants';
 import {
   createLink,
+  createPixel,
   createTeam,
   createUser,
   createWebsite,
   deleteLink,
+  deletePixel,
   deleteTeam,
   deleteUser,
   deleteWebsite,
@@ -1170,6 +1172,65 @@ test('GET /api/teams/{teamId}/links denies a manager that was removed from the t
   } finally {
     if (linkId) {
       await deleteLink(admin, linkId);
+    }
+    await deleteTeam(admin, team.id);
+    await deleteUser(admin, created.id);
+  }
+});
+
+test('GET /api/teams/{teamId}/pixels denies a manager that was removed from the team and keeps the team', async ({
+  admin,
+  api,
+}) => {
+  const created = await createUser(admin);
+  const team = await createTeam(admin);
+  let pixelId = '';
+
+  try {
+    const joined = await admin.post(`/api/teams/${team.id}/users`, {
+      userId: created.id,
+      role: ROLES.teamManager,
+    });
+    const pixel = await createPixel(admin, { teamId: team.id });
+
+    expect(joined.status).toBe(200);
+
+    pixelId = pixel.id;
+
+    const exMember = api.bearer(
+      await login(api, { username: created.username, password: created.password }),
+    );
+
+    // While still a member the same login can list the team pixels.
+    const asMember = await exMember.get(`/api/teams/${team.id}/pixels`);
+
+    expect(asMember.status).toBe(200);
+    expect(asMember.body.data.map((p: any) => p.id)).toContain(pixelId);
+
+    const removed = await admin.del(`/api/teams/${team.id}/users/${created.id}`);
+    const beforeTeam = await admin.get(`/api/teams/${team.id}`);
+    const beforePixels = await admin.get(`/api/teams/${team.id}/pixels`);
+    const denied = await exMember.get(`/api/teams/${team.id}/pixels`);
+    const deniedWrite = await exMember.post(`/api/teams/${team.id}`, {
+      name: uniqueName('ex-member'),
+    });
+    const afterTeam = await admin.get(`/api/teams/${team.id}`);
+    const afterPixels = await admin.get(`/api/teams/${team.id}/pixels`);
+
+    expect(removed.status).toBe(200);
+    expect(beforeTeam.status).toBe(200);
+    expect(beforePixels.status).toBe(200);
+    expect(denied.status).toBe(401);
+    expect(denied.body).not.toHaveProperty('data');
+    expect(deniedWrite.status).toBe(401);
+    // The team and its pixels are unchanged.
+    expect(afterTeam.status).toBe(200);
+    expect(afterTeam.body).toEqual(beforeTeam.body);
+    expect(afterPixels.status).toBe(200);
+    expect(afterPixels.body).toEqual(beforePixels.body);
+  } finally {
+    if (pixelId) {
+      await deletePixel(admin, pixelId);
     }
     await deleteTeam(admin, team.id);
     await deleteUser(admin, created.id);
