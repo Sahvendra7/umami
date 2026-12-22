@@ -395,6 +395,67 @@ test.describe('Boards', () => {
     expect(hostileTeam.status).toBe(401);
   });
 
+  test('GET /api/boards/{boardId}/shares denies a user removed from the team', async ({
+    admin,
+    api,
+  }) => {
+    const created = await createUser(admin);
+    const team = await createTeam(admin);
+    let boardId = '';
+
+    try {
+      const joined = await admin.post(`/api/teams/${team.id}/users`, {
+        userId: created.id,
+        role: ROLES.teamManager,
+      });
+      expect(joined.status).toBe(200);
+
+      const board = await admin.post('/api/boards', {
+        type: 'mixed',
+        name: uniqueName('team-board'),
+        description: '',
+        teamId: team.id,
+      });
+      expect(board.status).toBe(200);
+      boardId = board.body.id;
+
+      const share = await admin.post(`/api/boards/${boardId}/shares`, {
+        name: uniqueName('share'),
+      });
+      expect(share.status).toBe(200);
+
+      const teamMember = api.bearer(
+        await login(api, { username: created.username, password: created.password }),
+      );
+
+      const before = await teamMember.get(`/api/boards/${boardId}/shares`);
+      expect(before.status).toBe(200);
+      expect(before.body.data.map((s: any) => s.id)).toContain(share.body.id);
+
+      const removed = await admin.del(`/api/teams/${team.id}/users/${created.id}`);
+      expect(removed.status).toBe(200);
+
+      const afterGet = await teamMember.get(`/api/boards/${boardId}/shares`);
+      expect(afterGet.status).toBe(401);
+
+      const create = await teamMember.post(`/api/boards/${boardId}/shares`, {
+        name: uniqueName('denied-share'),
+      });
+      expect(create.status).toBe(401);
+
+      const after = await admin.get(`/api/boards/${boardId}/shares`);
+      expect(after.status).toBe(200);
+      expect(after.body.count).toBe(before.body.count);
+      expect(after.body.data).toHaveLength(before.body.data.length);
+    } finally {
+      if (boardId) {
+        await admin.del(`/api/boards/${boardId}`);
+      }
+      await deleteTeam(admin, team.id);
+      await deleteUser(admin, created.id);
+    }
+  });
+
   test('DELETE /api/boards/{boardId} deletes a board', async ({ admin, user, viewer }) => {
     const denied = await viewer.del(`/api/boards/${boardId}`);
     const notOwner = await user.del(`/api/boards/${boardId}`);
