@@ -4027,6 +4027,55 @@ test.describe('Websites', () => {
     }
   });
 
+  test('DELETE /api/websites/{websiteId} denies a user removed from the team and keeps the website', async ({
+    admin,
+    api,
+  }) => {
+    const created = await createUser(admin);
+    const team = await createTeam(admin);
+    let sharedId = '';
+
+    try {
+      const joined = await admin.post(`/api/teams/${team.id}/users`, {
+        userId: created.id,
+        role: ROLES.teamManager,
+      });
+      expect(joined.status).toBe(200);
+
+      sharedId = (await createWebsite(admin, { teamId: team.id })).id;
+
+      const member = api.bearer(
+        await login(api, { username: created.username, password: created.password }),
+      );
+
+      // While still a member the same login can read the team website.
+      const allowed = await member.get(`/api/websites/${sharedId}`);
+      expect(allowed.status).toBe(200);
+      expect(allowed.body).toMatchObject({ id: sharedId });
+
+      const removed = await admin.del(`/api/teams/${team.id}/users/${created.id}`);
+      expect(removed.status).toBe(200);
+
+      const before = await admin.get(`/api/websites/${sharedId}`);
+      const denied = await member.del(`/api/websites/${sharedId}`);
+      const after = await admin.get(`/api/websites/${sharedId}`);
+
+      expect(before.status).toBe(200);
+      expect(denied.status).toBe(401);
+      expect(denied.body).not.toEqual({ ok: true });
+      // The website is unchanged.
+      expect(after.status).toBe(200);
+      expect(after.body).toEqual(before.body);
+    } finally {
+      if (sharedId) {
+        await deleteWebsite(admin, sharedId);
+      }
+
+      await deleteTeam(admin, team.id);
+      await deleteUser(admin, created.id);
+    }
+  });
+
   test('POST /api/websites/{websiteId} denies a view-only user even with a team manager role', async ({
     admin,
     api,
