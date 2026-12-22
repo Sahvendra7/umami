@@ -1955,6 +1955,55 @@ test.describe('Websites', () => {
     }
   });
 
+  test('GET /api/websites/{websiteId}/funnels/{funnelId} denies a hostile user swapping in another parent website', async ({
+    admin,
+    user,
+    viewer,
+    seed,
+  }) => {
+    // The viewer owns nothing, so its "own" parents are websites it has no access to. Deleting the
+    // throwaway websites also removes the funnels created on them.
+    let personalWebsiteId = '';
+    let otherWebsiteId = '';
+
+    try {
+      personalWebsiteId = (await createWebsite(user)).id;
+      otherWebsiteId = (await createWebsite(admin)).id;
+
+      const created = await user.post(`/api/websites/${personalWebsiteId}/funnels`, {
+        name: uniqueName('funnel'),
+        parameters: {
+          window: 60,
+          steps: [
+            { type: 'path', value: '/' },
+            { type: 'path', value: '/pricing' },
+          ],
+        },
+      });
+      const { id: funnelId, name } = assertStatus(created, 200, 'create funnel').body;
+      const ownedPath = `/api/websites/${personalWebsiteId}/funnels/${funnelId}`;
+
+      for (const parentId of [seed.website.id, otherWebsiteId, UNKNOWN_UUID]) {
+        const swapped = await viewer.get(`/api/websites/${parentId}/funnels/${funnelId}`);
+
+        expect([401, 404]).toContain(swapped.status);
+        expect(swapped.text).not.toContain(name);
+      }
+
+      // The owner's funnel is unchanged after the denied reads.
+      const after = await user.get(ownedPath);
+
+      expect(after.status).toBe(200);
+      expect(after.body).toMatchObject({ id: funnelId, websiteId: personalWebsiteId, name });
+    } finally {
+      for (const id of [personalWebsiteId, otherWebsiteId]) {
+        if (id) {
+          await deleteWebsite(admin, id);
+        }
+      }
+    }
+  });
+
   test('POST /api/websites/{websiteId}/funnels/{funnelId} is limited to the owner and team members', async ({
     admin,
     user,
