@@ -549,4 +549,45 @@ test.describe('Shares', () => {
       await deleteUser(admin, created.id);
     }
   });
+
+  test('POST /api/websites/{websiteId}/shares denies a view-only user even with a team manager role', async ({
+    admin,
+    api,
+  }) => {
+    const created = await createUser(admin);
+    const team = await createTeam(admin);
+    const website = await createWebsite(admin, { teamId: team.id });
+
+    try {
+      const joined = await admin.post(`/api/teams/${team.id}/users`, {
+        userId: created.id,
+        role: ROLES.teamManager,
+      });
+      const demoted = await admin.post(`/api/users/${created.id}`, { role: ROLES.viewOnly });
+
+      expect(joined.status).toBe(200);
+      expect(demoted.status).toBe(200);
+      expect(demoted.body).toMatchObject({ id: created.id, role: ROLES.viewOnly });
+
+      const viewOnly = api.bearer(
+        await login(api, { username: created.username, password: created.password }),
+      );
+
+      const before = await admin.get(`/api/websites/${website.id}/shares`);
+      const denied = await viewOnly.post(`/api/websites/${website.id}/shares`, {
+        name: uniqueName('view-only-share'),
+      });
+      const after = await admin.get(`/api/websites/${website.id}/shares`);
+
+      expect(before.status).toBe(200);
+      expect(denied.status).toBe(401);
+      // No share was created: the website's share list is unchanged.
+      expect(after.status).toBe(200);
+      expect(after.body).toEqual(before.body);
+    } finally {
+      await deleteWebsite(admin, website.id);
+      await deleteTeam(admin, team.id);
+      await deleteUser(admin, created.id);
+    }
+  });
 });
