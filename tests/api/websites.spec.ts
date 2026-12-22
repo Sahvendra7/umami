@@ -3229,4 +3229,62 @@ test.describe('Websites', () => {
       await deleteUser(admin, created.id);
     }
   });
+
+  test('DELETE /api/websites/{websiteId}/funnels/{funnelId} denies a view-only user even with a team manager role', async ({
+    admin,
+    api,
+  }) => {
+    const created = await createUser(admin);
+    const team = await createTeam(admin);
+    let sharedId = '';
+
+    try {
+      const joined = await admin.post(`/api/teams/${team.id}/users`, {
+        userId: created.id,
+        role: ROLES.teamManager,
+      });
+      const demoted = await admin.post(`/api/users/${created.id}`, { role: ROLES.viewOnly });
+
+      expect(joined.status).toBe(200);
+      expect(demoted.status).toBe(200);
+      expect(demoted.body).toMatchObject({ id: created.id, role: ROLES.viewOnly });
+
+      sharedId = (await createWebsite(admin, { teamId: team.id })).id;
+
+      const funnel = await admin.post(`/api/websites/${sharedId}/funnels`, {
+        name: uniqueName('view-only'),
+        parameters: {
+          window: 60,
+          steps: [
+            { type: 'path', value: '/' },
+            { type: 'path', value: '/pricing' },
+          ],
+        },
+      });
+
+      expect(funnel.status).toBe(200);
+
+      const path = `/api/websites/${sharedId}/funnels/${funnel.body.id}`;
+      const viewOnly = api.bearer(
+        await login(api, { username: created.username, password: created.password }),
+      );
+
+      const before = await admin.get(path);
+      const denied = await viewOnly.del(path);
+      const after = await admin.get(path);
+
+      expect(before.status).toBe(200);
+      expect(denied.status).toBe(401);
+      // The funnel is unchanged.
+      expect(after.status).toBe(200);
+      expect(after.body).toEqual(before.body);
+    } finally {
+      if (sharedId) {
+        await deleteWebsite(admin, sharedId);
+      }
+
+      await deleteTeam(admin, team.id);
+      await deleteUser(admin, created.id);
+    }
+  });
 });
