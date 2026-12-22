@@ -1,6 +1,7 @@
 import { expect, test } from './fixtures';
+import { login } from './helpers/auth';
 import { dateRange, TIMEZONE } from './helpers/dates';
-import { createWebsite, deleteWebsite } from './helpers/entities';
+import { createUser, createWebsite, deleteUser, deleteWebsite } from './helpers/entities';
 import { UNKNOWN_UUID } from './helpers/constants';
 
 /**
@@ -207,6 +208,62 @@ test.describe('Event data', () => {
       if (otherWebsiteId) {
         await deleteWebsite(admin, otherWebsiteId);
       }
+    }
+  });
+
+  test('GET /api/websites/{websiteId}/event-data/{eventId} denies an attacker who owns the swapped-in parent website', async ({
+    admin,
+    api,
+    seed,
+  }) => {
+    const attackerUser = await createUser(admin);
+    let attackerWebsiteId = '';
+
+    try {
+      const attacker = api.bearer(
+        await login(api, { username: attackerUser.username, password: attackerUser.password }),
+      );
+
+      attackerWebsiteId = (await createWebsite(attacker)).id;
+
+      // The attacker really controls its own parent: it can read the website and its event data.
+      const ownParent = await attacker.get(`/api/websites/${attackerWebsiteId}`);
+      const ownEvent = await attacker.get(
+        `/api/websites/${attackerWebsiteId}/event-data/${UNKNOWN_UUID}`,
+      );
+
+      expect(ownParent.status).toBe(200);
+      expect(ownEvent.status).toBe(200);
+
+      const ownerPath = `${base}/event-data/${seed.data.eventId}`;
+      const owned = await admin.get(ownerPath);
+
+      expect(owned.status).toBe(200);
+      expect(owned.body.length).toBeGreaterThan(0);
+
+      const swapped = await attacker.get(
+        `/api/websites/${attackerWebsiteId}/event-data/${seed.data.eventId}`,
+      );
+
+      expect([200, 401, 404]).toContain(swapped.status);
+      expect(swapped.text).not.toContain(seed.data.eventId);
+      expect(swapped.text).not.toContain(seed.website.id);
+
+      if (swapped.status === 200) {
+        expect(swapped.body).toEqual([]);
+      }
+
+      // The owner's event data is unchanged after the denied read.
+      const after = await admin.get(ownerPath);
+
+      expect(after.status).toBe(200);
+      expect(after.body).toEqual(owned.body);
+    } finally {
+      if (attackerWebsiteId) {
+        await deleteWebsite(admin, attackerWebsiteId);
+      }
+
+      await deleteUser(admin, attackerUser.id);
     }
   });
 
