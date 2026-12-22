@@ -392,6 +392,47 @@ test.describe('Teams', () => {
       await deleteUser(admin, created.id);
     }
   });
+
+  test('POST /api/teams/{teamId} denies a view-only user even with a team manager role', async ({
+    admin,
+    api,
+  }) => {
+    const created = await createUser(admin);
+    const team = await createTeam(admin);
+
+    try {
+      const joined = await admin.post(`/api/teams/${team.id}/users`, {
+        userId: created.id,
+        role: ROLES.teamManager,
+      });
+      const demoted = await admin.post(`/api/users/${created.id}`, { role: ROLES.viewOnly });
+
+      expect(joined.status).toBe(200);
+      expect(demoted.status).toBe(200);
+      expect(demoted.body).toMatchObject({ id: created.id, role: ROLES.viewOnly });
+
+      const viewOnly = api.bearer(
+        await login(api, { username: created.username, password: created.password }),
+      );
+
+      const before = await admin.get(`/api/teams/${team.id}`);
+      const denied = await viewOnly.post(`/api/teams/${team.id}`, {
+        name: uniqueName('view-only'),
+        accessCode: `team_${uniqueName('code')}`,
+      });
+      const after = await admin.get(`/api/teams/${team.id}`);
+
+      expect(before.status).toBe(200);
+      expect(denied.status).toBe(401);
+      expect(denied.body).not.toMatchObject({ id: team.id });
+      // The team is unchanged.
+      expect(after.status).toBe(200);
+      expect(after.body).toEqual(before.body);
+    } finally {
+      await deleteTeam(admin, team.id);
+      await deleteUser(admin, created.id);
+    }
+  });
 });
 
 test('GET /api/teams/{teamId}/users is limited to the owner and team members', async ({
