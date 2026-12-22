@@ -447,6 +447,77 @@ test.describe('Segments', () => {
     cohortId = '';
   });
 
+  test('DELETE /api/websites/{websiteId}/segments/{segmentId} denies an attacker who owns the swapped-in parent website', async ({
+    admin,
+    user,
+    api,
+  }) => {
+    const attackerUser = await createUser(admin);
+    let ownerWebsiteId = '';
+    let attackerWebsiteId = '';
+
+    try {
+      const attacker = api.bearer(
+        await login(api, { username: attackerUser.username, password: attackerUser.password }),
+      );
+
+      ownerWebsiteId = (await createWebsite(user)).id;
+      attackerWebsiteId = (await createWebsite(attacker)).id;
+
+      // The attacker really controls its own parent: it can create and delete a segment there.
+      const own = assertStatus(
+        await attacker.post(`/api/websites/${attackerWebsiteId}/segments`, {
+          type: 'segment',
+          name: uniqueName('attacker'),
+          parameters,
+        }),
+        200,
+        'attacker creates own segment',
+      ).body;
+
+      assertStatus(
+        await attacker.del(`/api/websites/${attackerWebsiteId}/segments/${own.id}`),
+        200,
+        'attacker deletes own segment',
+      );
+
+      const { id: ownerSegmentId, name } = assertStatus(
+        await user.post(`/api/websites/${ownerWebsiteId}/segments`, {
+          type: 'segment',
+          name: uniqueName('segment'),
+          parameters,
+        }),
+        200,
+        'create owner segment',
+      ).body;
+
+      const swapped = await attacker.del(
+        `/api/websites/${attackerWebsiteId}/segments/${ownerSegmentId}`,
+      );
+
+      expect([401, 404]).toContain(swapped.status);
+      expect(swapped.text).not.toContain(name);
+
+      const after = await user.get(`/api/websites/${ownerWebsiteId}/segments/${ownerSegmentId}`);
+
+      expect(after.status).toBe(200);
+      expect(after.body).toMatchObject({
+        id: ownerSegmentId,
+        websiteId: ownerWebsiteId,
+        name,
+        parameters,
+      });
+    } finally {
+      for (const id of [ownerWebsiteId, attackerWebsiteId]) {
+        if (id) {
+          await deleteWebsite(admin, id);
+        }
+      }
+
+      await deleteUser(admin, attackerUser.id);
+    }
+  });
+
   test('DELETE /api/websites/{websiteId}/segments/{segmentId} denies a view-only user even with a team manager role', async ({
     admin,
     api,
