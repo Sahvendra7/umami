@@ -435,6 +435,63 @@ test.describe('Sessions', () => {
     }
   });
 
+  test('GET /api/websites/{websiteId}/sessions/{sessionId}/replays denies an attacker who owns the swapped-in parent website', async ({
+    admin,
+    api,
+    seed,
+  }) => {
+    const attackerUser = await createUser(admin);
+    let attackerWebsiteId = '';
+
+    try {
+      const attacker = api.bearer(
+        await login(api, { username: attackerUser.username, password: attackerUser.password }),
+      );
+
+      attackerWebsiteId = (await createWebsite(attacker)).id;
+
+      // The attacker really controls its own parent: it can read that website's session replays.
+      assertStatus(
+        await attacker.get(`/api/websites/${attackerWebsiteId}/sessions/${UNKNOWN_UUID}/replays`, {
+          params: dateRange(seed),
+        }),
+        200,
+        'attacker reads own website replays',
+      );
+
+      const ownerPath = `/api/websites/${seed.website.id}/sessions/${seed.data.replaySessionId}/replays`;
+      const query = { params: dateRange(seed, { pageSize: 100 }) };
+      const owned = assertStatus(await admin.get(ownerPath, query), 200, 'read owner replays').body;
+
+      expect(owned.data.map((row: any) => row.id)).toContain(seed.data.replayVisitId);
+
+      const swapped = await attacker.get(
+        `/api/websites/${attackerWebsiteId}/sessions/${seed.data.replaySessionId}/replays`,
+        query,
+      );
+
+      // Denied, or scoped to the attacker's website and therefore empty.
+      expect([200, 401, 404]).toContain(swapped.status);
+      if (swapped.status === 200) {
+        expect(swapped.body.data).toEqual([]);
+      }
+      expect(swapped.text).not.toContain(seed.data.replayVisitId);
+      expect(swapped.text).not.toContain(seed.website.id);
+
+      // The owner's replay list is still readable and unchanged after the denied read.
+      const after = await admin.get(ownerPath, query);
+
+      expect(after.status).toBe(200);
+      expect(after.body.data).toEqual(owned.data);
+    } finally {
+      if (attackerWebsiteId) {
+        await deleteWebsite(admin, attackerWebsiteId);
+      }
+
+      await deleteUser(admin, attackerUser.id);
+    }
+  });
+
   test('GET /api/websites/{websiteId}/sessions/{sessionId}/properties returns session data', async ({
     admin,
     viewer,
