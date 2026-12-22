@@ -2021,6 +2021,79 @@ test.describe('Websites', () => {
     }
   });
 
+  test('GET /api/websites/{websiteId}/goals/{goalId}/chart denies an attacker who owns the swapped-in parent website', async ({
+    admin,
+    api,
+    user,
+    seed,
+  }) => {
+    const attackerUser = await createUser(admin);
+    let attackerWebsiteId = '';
+    let ownerWebsiteId = '';
+
+    try {
+      const attacker = api.bearer(
+        await login(api, { username: attackerUser.username, password: attackerUser.password }),
+      );
+
+      attackerWebsiteId = (await createWebsite(attacker)).id;
+      ownerWebsiteId = (await createWebsite(user)).id;
+      // The query is validated before the permission check.
+      const query = { params: dateRange(seed, { field: 'browser' }) };
+
+      // The attacker really controls its own parent: it can create and read a goal chart there.
+      const ownGoal = await attacker.post(`/api/websites/${attackerWebsiteId}/goals`, {
+        name: uniqueName('goal'),
+        parameters: { type: 'path', value: '/' },
+      });
+      const { id: ownGoalId } = assertStatus(ownGoal, 200, 'create attacker goal').body;
+      const ownRead = await attacker.get(
+        `/api/websites/${attackerWebsiteId}/goals/${ownGoalId}/chart`,
+        query,
+      );
+
+      expect(ownRead.status).toBe(200);
+
+      const created = await user.post(`/api/websites/${ownerWebsiteId}/goals`, {
+        name: uniqueName('goal'),
+        parameters: { type: 'path', value: '/' },
+      });
+      const { id: goalId, name } = assertStatus(created, 200, 'create goal').body;
+      const ownerPath = `/api/websites/${ownerWebsiteId}/goals/${goalId}`;
+      const owned = await user.get(`${ownerPath}/chart`, query);
+
+      expect(owned.status).toBe(200);
+
+      const swapped = await attacker.get(
+        `/api/websites/${attackerWebsiteId}/goals/${goalId}/chart`,
+        query,
+      );
+
+      expect([401, 404]).toContain(swapped.status);
+      expect(swapped.text).not.toContain(name);
+      expect(swapped.text).not.toContain(ownerWebsiteId);
+
+      // The owner's goal is readable and unchanged after the denied read.
+      const after = await user.get(ownerPath);
+
+      expect(after.status).toBe(200);
+      expect(after.body).toMatchObject({
+        id: goalId,
+        websiteId: ownerWebsiteId,
+        name,
+        parameters: { type: 'path', value: '/' },
+      });
+    } finally {
+      for (const id of [attackerWebsiteId, ownerWebsiteId]) {
+        if (id) {
+          await deleteWebsite(admin, id);
+        }
+      }
+
+      await deleteUser(admin, attackerUser.id);
+    }
+  });
+
   test('GET /api/websites/{websiteId}/goals/{goalId}/summary is limited to the owner and team members', async ({
     admin,
     user,
