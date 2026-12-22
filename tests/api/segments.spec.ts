@@ -482,6 +482,86 @@ test.describe('Segments', () => {
     }
   });
 
+  test('POST /api/websites/{websiteId}/segments/{segmentId} denies an attacker who owns the swapped-in parent website', async ({
+    admin,
+    user,
+    api,
+  }) => {
+    const attackerUser = await createUser(admin);
+    let ownerWebsiteId = '';
+    let attackerWebsiteId = '';
+
+    try {
+      const attacker = api.bearer(
+        await login(api, { username: attackerUser.username, password: attackerUser.password }),
+      );
+
+      ownerWebsiteId = (await createWebsite(user)).id;
+      attackerWebsiteId = (await createWebsite(attacker)).id;
+
+      // The attacker really controls its own parent: it can create and update a segment there.
+      const own = assertStatus(
+        await attacker.post(`/api/websites/${attackerWebsiteId}/segments`, {
+          type: 'segment',
+          name: uniqueName('attacker'),
+          parameters,
+        }),
+        200,
+        'attacker creates own segment',
+      ).body;
+
+      assertStatus(
+        await attacker.post(`/api/websites/${attackerWebsiteId}/segments/${own.id}`, {
+          type: 'segment',
+          name: uniqueName('attacker-updated'),
+          parameters,
+        }),
+        200,
+        'attacker updates own segment',
+      );
+
+      const { id: ownerSegmentId, name } = assertStatus(
+        await user.post(`/api/websites/${ownerWebsiteId}/segments`, {
+          type: 'segment',
+          name: uniqueName('segment'),
+          parameters,
+        }),
+        200,
+        'create owner segment',
+      ).body;
+
+      const hijack = { filters: [{ name: 'path', operator: 'eq', value: '/hijacked' }], match: 'any' };
+      const swapped = await attacker.post(
+        `/api/websites/${attackerWebsiteId}/segments/${ownerSegmentId}`,
+        { type: 'segment', name: uniqueName('hijacked'), parameters: hijack },
+      );
+
+      expect([401, 404]).toContain(swapped.status);
+      expect(swapped.text).not.toContain(name);
+      expect(swapped.text).not.toContain(ownerSegmentId);
+
+      // The owner's segment is unchanged after the denied write.
+      const after = await user.get(`/api/websites/${ownerWebsiteId}/segments/${ownerSegmentId}`);
+
+      expect(after.status).toBe(200);
+      expect(after.body).toMatchObject({
+        id: ownerSegmentId,
+        websiteId: ownerWebsiteId,
+        type: 'segment',
+        name,
+        parameters,
+      });
+    } finally {
+      for (const id of [ownerWebsiteId, attackerWebsiteId]) {
+        if (id) {
+          await deleteWebsite(admin, id);
+        }
+      }
+
+      await deleteUser(admin, attackerUser.id);
+    }
+  });
+
   test('GET /api/websites/{websiteId}/stats accepts a segment filter', async ({ admin, seed }) => {
     const created = await admin.post(`/api/websites/${seed.website.id}/segments`, {
       type: 'segment',
