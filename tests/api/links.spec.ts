@@ -307,6 +307,55 @@ test.describe('Links', () => {
     expect(hostileTeam.status).toBe(401);
   });
 
+  test('GET /api/links/{linkId}/shares denies a user removed from the team', async ({
+    admin,
+    api,
+  }) => {
+    const created = await createUser(admin);
+    const team = await createTeam(admin);
+    let teamLinkId = '';
+
+    try {
+      const joined = await admin.post(`/api/teams/${team.id}/users`, {
+        userId: created.id,
+        role: ROLES.teamManager,
+      });
+      expect(joined.status).toBe(200);
+
+      const link = await createLink(admin, { teamId: team.id });
+      teamLinkId = link.id;
+
+      const teamMember = api.bearer(
+        await login(api, { username: created.username, password: created.password }),
+      );
+
+      const before = await teamMember.get(`/api/links/${teamLinkId}/shares`);
+      expect(before.status).toBe(200);
+      expect(before.body).toMatchObject({ data: expect.any(Array), count: 0 });
+
+      const removed = await admin.del(`/api/teams/${team.id}/users/${created.id}`);
+      expect(removed.status).toBe(200);
+
+      const afterGet = await teamMember.get(`/api/links/${teamLinkId}/shares`);
+      expect(afterGet.status).toBe(401);
+
+      const create = await teamMember.post(`/api/links/${teamLinkId}/shares`, {
+        name: uniqueName('removed-share'),
+      });
+      expect(create.status).toBe(401);
+
+      const after = await admin.get(`/api/links/${teamLinkId}/shares`);
+      expect(after.status).toBe(200);
+      expect(after.body).toMatchObject({ data: [], count: 0 });
+    } finally {
+      if (teamLinkId) {
+        await deleteLink(admin, teamLinkId);
+      }
+      await deleteTeam(admin, team.id);
+      await deleteUser(admin, created.id);
+    }
+  });
+
   test('GET /api/links/charts returns chart data for accessible links', async ({
     admin,
     viewer,
