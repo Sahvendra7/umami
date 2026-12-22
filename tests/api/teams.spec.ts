@@ -958,3 +958,48 @@ test('DELETE /api/teams/{teamId} denies a manager that was removed from the team
     await deleteUser(admin, created.id);
   }
 });
+
+test('GET /api/teams/{teamId} denies a manager that was removed from the team and keeps the team', async ({
+  admin,
+  api,
+}) => {
+  const created = await createUser(admin);
+  const team = await createTeam(admin);
+
+  try {
+    const joined = await admin.post(`/api/teams/${team.id}/users`, {
+      userId: created.id,
+      role: ROLES.teamManager,
+    });
+    const exMember = api.bearer(
+      await login(api, { username: created.username, password: created.password }),
+    );
+
+    // While still a member the same login can read the team.
+    const asMember = await exMember.get(`/api/teams/${team.id}`);
+
+    expect(joined.status).toBe(200);
+    expect(asMember.status).toBe(200);
+    expect(asMember.body).toMatchObject({ id: team.id });
+
+    const removed = await admin.del(`/api/teams/${team.id}/users/${created.id}`);
+    const before = await admin.get(`/api/teams/${team.id}`);
+    const denied = await exMember.get(`/api/teams/${team.id}`);
+    const deniedWrite = await exMember.post(`/api/teams/${team.id}`, {
+      name: uniqueName('ex-member'),
+    });
+    const after = await admin.get(`/api/teams/${team.id}`);
+
+    expect(removed.status).toBe(200);
+    expect(before.status).toBe(200);
+    expect(denied.status).toBe(401);
+    expect(denied.body).not.toMatchObject({ id: team.id });
+    expect(deniedWrite.status).toBe(401);
+    // The team is unchanged.
+    expect(after.status).toBe(200);
+    expect(after.body).toEqual(before.body);
+  } finally {
+    await deleteTeam(admin, team.id);
+    await deleteUser(admin, created.id);
+  }
+});
