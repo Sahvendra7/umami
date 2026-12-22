@@ -993,4 +993,65 @@ test.describe('Annotations', () => {
       await deleteUser(admin, created.id);
     }
   });
+
+  test('GET /api/websites/{websiteId}/annotations/{annotationId} denies a user removed from the team and keeps the annotation', async ({
+    admin,
+    api,
+  }) => {
+    const created = await createUser(admin);
+    const team = await createTeam(admin);
+    let sharedId = '';
+
+    try {
+      const joined = await admin.post(`/api/teams/${team.id}/users`, {
+        userId: created.id,
+        role: ROLES.teamManager,
+      });
+      expect(joined.status).toBe(200);
+
+      sharedId = (await createWebsite(admin, { teamId: team.id })).id;
+
+      const annotation = await admin.post(`/api/websites/${sharedId}/annotations`, {
+        date: date.toISOString(),
+        note: uniqueName('removed'),
+      });
+      expect(annotation.status).toBe(200);
+
+      const path = `/api/websites/${sharedId}/annotations/${annotation.body.id}`;
+      const teamMember = api.bearer(
+        await login(api, { username: created.username, password: created.password }),
+      );
+
+      // While still a member, the same login can read the annotation.
+      const allowed = await teamMember.get(path);
+      expect(allowed.status).toBe(200);
+      expect(allowed.body).toMatchObject({ id: annotation.body.id, websiteId: sharedId });
+
+      const before = await admin.get(path);
+      expect(before.status).toBe(200);
+
+      const removed = await admin.del(`/api/teams/${team.id}/users/${created.id}`);
+      expect(removed.status).toBe(200);
+
+      const denied = await teamMember.get(path);
+      const deniedWrite = await teamMember.post(path, {
+        date: new Date('2026-03-01T00:00:00.000Z').toISOString(),
+        note: uniqueName('tampered'),
+      });
+      const after = await admin.get(path);
+
+      expect(denied.status).toBe(401);
+      expect(deniedWrite.status).toBe(401);
+      // The annotation is unchanged after the attempted write.
+      expect(after.status).toBe(200);
+      expect(after.body).toEqual(before.body);
+    } finally {
+      if (sharedId) {
+        await deleteWebsite(admin, sharedId);
+      }
+
+      await deleteTeam(admin, team.id);
+      await deleteUser(admin, created.id);
+    }
+  });
 });
