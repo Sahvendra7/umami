@@ -1,7 +1,16 @@
 import { expect, test } from './fixtures';
-import { EVENT_TYPE, UNKNOWN_UUID } from './helpers/constants';
+import { login } from './helpers/auth';
+import { EVENT_TYPE, ROLES, UNKNOWN_UUID } from './helpers/constants';
 import { dateRange, TIMEZONE } from './helpers/dates';
-import { createWebsite, deleteWebsite } from './helpers/entities';
+import {
+  createTeam,
+  createUser,
+  createWebsite,
+  deleteTeam,
+  deleteUser,
+  deleteWebsite,
+  uniqueName,
+} from './helpers/entities';
 
 const point = { x: expect.any(String), y: expect.any(Number) };
 
@@ -679,6 +688,54 @@ test.describe('Analytics', () => {
       expect(hostileTeam.status).toBe(401);
     } finally {
       await deleteWebsite(admin, teamWebsite.id);
+    }
+  });
+
+  test('GET /api/realtime/{websiteId} denies a user removed from the team', async ({
+    admin,
+    api,
+  }) => {
+    const created = await createUser(admin);
+    const team = await createTeam(admin);
+    let teamWebsiteId = '';
+
+    try {
+      const joined = await admin.post(`/api/teams/${team.id}/users`, {
+        userId: created.id,
+        role: ROLES.teamManager,
+      });
+      expect(joined.status).toBe(200);
+
+      const teamWebsite = await createWebsite(admin, { teamId: team.id });
+      teamWebsiteId = teamWebsite.id;
+
+      const teamMember = api.bearer(
+        await login(api, { username: created.username, password: created.password }),
+      );
+
+      const before = await teamMember.get(`/api/realtime/${teamWebsiteId}`);
+      expect(before.status).toBe(200);
+
+      const removed = await admin.del(`/api/teams/${team.id}/users/${created.id}`);
+      expect(removed.status).toBe(200);
+
+      const afterGet = await teamMember.get(`/api/realtime/${teamWebsiteId}`);
+      expect(afterGet.status).toBe(401);
+
+      const update = await teamMember.post(`/api/websites/${teamWebsiteId}`, {
+        name: uniqueName('updated'),
+      });
+      expect(update.status).toBe(401);
+
+      const after = await admin.get(`/api/websites/${teamWebsiteId}`);
+      expect(after.status).toBe(200);
+      expect(after.body.name).toBe(teamWebsite.name);
+    } finally {
+      if (teamWebsiteId) {
+        await deleteWebsite(admin, teamWebsiteId);
+      }
+      await deleteTeam(admin, team.id);
+      await deleteUser(admin, created.id);
     }
   });
 });
