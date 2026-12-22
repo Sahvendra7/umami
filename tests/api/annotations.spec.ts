@@ -324,6 +324,54 @@ test.describe('Annotations', () => {
     }
   });
 
+  test('DELETE /api/websites/{websiteId}/annotations/{annotationId} denies a hostile user swapping in another parent website', async ({
+    admin,
+    user,
+    viewer,
+    seed,
+  }) => {
+    // The viewer owns nothing and cannot create websites, so its "own" parents are websites it has no access to.
+    let personalWebsiteId = '';
+    let otherWebsiteId = '';
+
+    try {
+      personalWebsiteId = (await createWebsite(user)).id;
+      otherWebsiteId = (await createWebsite(admin)).id;
+
+      const data = { date: date.toISOString(), note: uniqueName('note') };
+      const owned = await user.post(`/api/websites/${personalWebsiteId}/annotations`, data);
+
+      expect(owned.status).toBe(200);
+
+      const annotationId = owned.body.id;
+      const ownedPath = `/api/websites/${personalWebsiteId}/annotations/${annotationId}`;
+
+      for (const parentId of [seed.website.id, otherWebsiteId, UNKNOWN_UUID]) {
+        const removed = await viewer.del(`/api/websites/${parentId}/annotations/${annotationId}`);
+
+        expect([401, 404]).toContain(removed.status);
+      }
+
+      // The owner's annotation is still there and unchanged after the denied deletes.
+      const after = await user.get(ownedPath);
+
+      expect(after.status).toBe(200);
+      expect(after.body).toMatchObject({
+        id: annotationId,
+        websiteId: personalWebsiteId,
+        note: data.note,
+      });
+    } finally {
+      if (personalWebsiteId) {
+        await deleteWebsite(admin, personalWebsiteId);
+      }
+
+      if (otherWebsiteId) {
+        await deleteWebsite(admin, otherWebsiteId);
+      }
+    }
+  });
+
   test('GET /api/websites/{websiteId}/annotations/{annotationId} denies a hostile user swapping in another parent website', async ({
     admin,
     user,
