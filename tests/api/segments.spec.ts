@@ -1,7 +1,17 @@
 import { expect, test } from './fixtures';
-import { UNKNOWN_UUID } from './helpers/constants';
+import { login } from './helpers/auth';
+import { ROLES, UNKNOWN_UUID } from './helpers/constants';
 import { dateRange } from './helpers/dates';
-import { assertStatus, createWebsite, deleteWebsite, uniqueName } from './helpers/entities';
+import {
+  assertStatus,
+  createTeam,
+  createUser,
+  createWebsite,
+  deleteTeam,
+  deleteUser,
+  deleteWebsite,
+  uniqueName,
+} from './helpers/entities';
 
 test.describe('Segments', () => {
   test.describe.configure({ mode: 'serial' });
@@ -114,6 +124,56 @@ test.describe('Segments', () => {
       await user.del(`/api/websites/${seed.website2.id}/segments/${owner.body.id}`);
     } finally {
       await deleteWebsite(admin, teamWebsiteId);
+    }
+  });
+
+  test('POST /api/websites/{websiteId}/segments denies a view-only user even with a team manager role', async ({
+    admin,
+    api,
+  }) => {
+    const created = await createUser(admin);
+    const team = await createTeam(admin);
+    let sharedId = '';
+
+    try {
+      const joined = await admin.post(`/api/teams/${team.id}/users`, {
+        userId: created.id,
+        role: ROLES.teamManager,
+      });
+      const demoted = await admin.post(`/api/users/${created.id}`, { role: ROLES.viewOnly });
+
+      expect(joined.status).toBe(200);
+      expect(demoted.status).toBe(200);
+      expect(demoted.body).toMatchObject({ id: created.id, role: ROLES.viewOnly });
+
+      sharedId = (await createWebsite(admin, { teamId: team.id })).id;
+
+      const viewOnly = api.bearer(
+        await login(api, { username: created.username, password: created.password }),
+      );
+      const path = `/api/websites/${sharedId}/segments`;
+
+      const before = await admin.get(path, { params: { type: 'segment' } });
+      const denied = await viewOnly.post(path, {
+        type: 'segment',
+        name: uniqueName('view-only'),
+        parameters,
+      });
+      const after = await admin.get(path, { params: { type: 'segment' } });
+
+      expect(before.status).toBe(200);
+      expect(denied.status).toBe(401);
+      // The website's segments are unchanged.
+      expect(after.status).toBe(200);
+      expect(after.body.data).toHaveLength(0);
+      expect(after.body).toEqual(before.body);
+    } finally {
+      if (sharedId) {
+        await deleteWebsite(admin, sharedId);
+      }
+
+      await deleteTeam(admin, team.id);
+      await deleteUser(admin, created.id);
     }
   });
 
