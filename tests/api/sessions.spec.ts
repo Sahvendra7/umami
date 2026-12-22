@@ -322,6 +322,75 @@ test.describe('Sessions', () => {
     }
   });
 
+  test('GET /api/websites/{websiteId}/sessions/{sessionId}/activity denies an attacker who owns the swapped-in parent website', async ({
+    admin,
+    api,
+    seed,
+  }) => {
+    const attackerUser = await createUser(admin);
+    let attackerWebsiteId = '';
+
+    try {
+      const attacker = api.bearer(
+        await login(api, { username: attackerUser.username, password: attackerUser.password }),
+      );
+
+      attackerWebsiteId = (await createWebsite(attacker)).id;
+
+      // The attacker really controls its own parent: it can read that website's sessions and activity.
+      assertStatus(
+        await attacker.get(`/api/websites/${attackerWebsiteId}/sessions`, {
+          params: dateRange(seed),
+        }),
+        200,
+        'attacker reads own website sessions',
+      );
+      assertStatus(
+        await attacker.get(`/api/websites/${attackerWebsiteId}/sessions/${UNKNOWN_UUID}/activity`, {
+          params: dateRange(seed),
+        }),
+        200,
+        'attacker reads own website activity',
+      );
+
+      const ownerPath = `/api/websites/${seed.website.id}/sessions/${seed.data.sessionId}/activity`;
+      const owned = assertStatus(
+        await admin.get(ownerPath, { params: dateRange(seed) }),
+        200,
+        'read owner activity',
+      ).body;
+
+      expect(owned.length).toBeGreaterThan(0);
+
+      const swapped = await attacker.get(
+        `/api/websites/${attackerWebsiteId}/sessions/${seed.data.sessionId}/activity`,
+        { params: dateRange(seed) },
+      );
+
+      // Denied, or scoped to the attacker's website and therefore empty.
+      expect([200, 401, 404]).toContain(swapped.status);
+      if (swapped.status === 200) {
+        expect(swapped.body).toEqual([]);
+      }
+      for (const row of owned.slice(0, 5)) {
+        expect(swapped.text).not.toContain(row.eventId);
+      }
+      expect(swapped.text).not.toContain(seed.website.id);
+
+      // The owner's event log is still readable and unchanged after the denied read.
+      const after = await admin.get(ownerPath, { params: dateRange(seed) });
+
+      expect(after.status).toBe(200);
+      expect(after.body).toEqual(owned);
+    } finally {
+      if (attackerWebsiteId) {
+        await deleteWebsite(admin, attackerWebsiteId);
+      }
+
+      await deleteUser(admin, attackerUser.id);
+    }
+  });
+
   test('GET /api/websites/{websiteId}/sessions/{sessionId}/replays denies a hostile user swapping in another parent website', async ({
     admin,
     viewer,
