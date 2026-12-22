@@ -2,9 +2,11 @@ import { expect, test } from './fixtures';
 import { login } from './helpers/auth';
 import { ROLES, UNKNOWN_UUID } from './helpers/constants';
 import {
+  createLink,
   createTeam,
   createUser,
   createWebsite,
+  deleteLink,
   deleteTeam,
   deleteUser,
   deleteWebsite,
@@ -1109,6 +1111,65 @@ test('GET /api/teams/{teamId}/boards denies a manager that was removed from the 
   } finally {
     if (boardId) {
       await admin.del(`/api/boards/${boardId}`);
+    }
+    await deleteTeam(admin, team.id);
+    await deleteUser(admin, created.id);
+  }
+});
+
+test('GET /api/teams/{teamId}/links denies a manager that was removed from the team and keeps the team', async ({
+  admin,
+  api,
+}) => {
+  const created = await createUser(admin);
+  const team = await createTeam(admin);
+  let linkId = '';
+
+  try {
+    const joined = await admin.post(`/api/teams/${team.id}/users`, {
+      userId: created.id,
+      role: ROLES.teamManager,
+    });
+    const link = await createLink(admin, { teamId: team.id });
+
+    expect(joined.status).toBe(200);
+
+    linkId = link.id;
+
+    const exMember = api.bearer(
+      await login(api, { username: created.username, password: created.password }),
+    );
+
+    // While still a member the same login can list the team links.
+    const asMember = await exMember.get(`/api/teams/${team.id}/links`);
+
+    expect(asMember.status).toBe(200);
+    expect(asMember.body.data.map((l: any) => l.id)).toContain(linkId);
+
+    const removed = await admin.del(`/api/teams/${team.id}/users/${created.id}`);
+    const beforeTeam = await admin.get(`/api/teams/${team.id}`);
+    const beforeLinks = await admin.get(`/api/teams/${team.id}/links`);
+    const denied = await exMember.get(`/api/teams/${team.id}/links`);
+    const deniedWrite = await exMember.post(`/api/teams/${team.id}`, {
+      name: uniqueName('ex-member'),
+    });
+    const afterTeam = await admin.get(`/api/teams/${team.id}`);
+    const afterLinks = await admin.get(`/api/teams/${team.id}/links`);
+
+    expect(removed.status).toBe(200);
+    expect(beforeTeam.status).toBe(200);
+    expect(beforeLinks.status).toBe(200);
+    expect(denied.status).toBe(401);
+    expect(denied.body).not.toHaveProperty('data');
+    expect(deniedWrite.status).toBe(401);
+    // The team and its links are unchanged.
+    expect(afterTeam.status).toBe(200);
+    expect(afterTeam.body).toEqual(beforeTeam.body);
+    expect(afterLinks.status).toBe(200);
+    expect(afterLinks.body).toEqual(beforeLinks.body);
+  } finally {
+    if (linkId) {
+      await deleteLink(admin, linkId);
     }
     await deleteTeam(admin, team.id);
     await deleteUser(admin, created.id);
