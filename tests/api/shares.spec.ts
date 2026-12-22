@@ -666,6 +666,70 @@ test.describe('Shares', () => {
     }
   });
 
+  test('POST /api/share/id/{shareId} denies a user removed from the team', async ({
+    admin,
+    api,
+  }) => {
+    const created = await createUser(admin);
+    const team = await createTeam(admin);
+    const website = await createWebsite(admin, { teamId: team.id });
+    let teamShareId = '';
+
+    try {
+      const share = await admin.post(`/api/websites/${website.id}/shares`, {
+        name: uniqueName('removed-share'),
+      });
+      expect(share.status).toBe(200);
+      teamShareId = share.body.id;
+
+      const joined = await admin.post(`/api/teams/${team.id}/users`, {
+        userId: created.id,
+        role: ROLES.teamManager,
+      });
+      expect(joined.status).toBe(200);
+
+      const teamMember = api.bearer(
+        await login(api, { username: created.username, password: created.password }),
+      );
+
+      // While still a member, the same login can update the share.
+      const memberName = uniqueName('member-update');
+      const asMember = await teamMember.post(`/api/share/id/${teamShareId}`, {
+        name: memberName,
+        slug: uniqueSlug('member'),
+        parameters: { overview: true },
+      });
+      expect(asMember.status).toBe(200);
+      expect(asMember.body).toMatchObject({ id: teamShareId, name: memberName });
+
+      const removed = await admin.del(`/api/teams/${team.id}/users/${created.id}`);
+      expect(removed.status).toBe(200);
+
+      const before = await admin.get(`/api/share/id/${teamShareId}`);
+      const denied = await teamMember.post(`/api/share/id/${teamShareId}`, {
+        name: uniqueName('removed-write'),
+        slug: uniqueSlug('removed'),
+        parameters: {},
+      });
+      const after = await admin.get(`/api/share/id/${teamShareId}`);
+
+      expect(before.status).toBe(200);
+      expect(before.body).toMatchObject({ id: teamShareId, name: memberName });
+      expect(denied.status).toBe(401);
+      // The share is unchanged.
+      expect(after.status).toBe(200);
+      expect(after.body).toEqual(before.body);
+    } finally {
+      if (teamShareId) {
+        await admin.del(`/api/share/id/${teamShareId}`);
+      }
+
+      await deleteWebsite(admin, website.id);
+      await deleteTeam(admin, team.id);
+      await deleteUser(admin, created.id);
+    }
+  });
+
   test('POST /api/websites/{websiteId}/shares denies a view-only user even with a team manager role', async ({
     admin,
     api,
