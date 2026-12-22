@@ -1565,6 +1565,84 @@ test.describe('Websites', () => {
     }
   });
 
+  test('POST /api/websites/{websiteId}/goals/{goalId} denies an attacker who owns the swapped-in parent website', async ({
+    admin,
+    api,
+    user,
+  }) => {
+    const attackerUser = await createUser(admin);
+    let attackerWebsiteId = '';
+    let ownerWebsiteId = '';
+
+    try {
+      const attacker = api.bearer(
+        await login(api, { username: attackerUser.username, password: attackerUser.password }),
+      );
+
+      attackerWebsiteId = (await createWebsite(attacker)).id;
+      ownerWebsiteId = (await createWebsite(user)).id;
+
+      const parameters = { type: 'path', value: '/' };
+
+      // The attacker really controls its own parent: it can create and update a goal there.
+      const ownGoal = await attacker.post(`/api/websites/${attackerWebsiteId}/goals`, {
+        name: uniqueName('goal'),
+        parameters,
+      });
+      const { id: ownGoalId } = assertStatus(ownGoal, 200, 'create attacker goal').body;
+      const ownUpdate = await attacker.post(
+        `/api/websites/${attackerWebsiteId}/goals/${ownGoalId}`,
+        { name: uniqueName('own-changed'), parameters },
+      );
+
+      expect(ownUpdate.status).toBe(200);
+
+      const created = await user.post(`/api/websites/${ownerWebsiteId}/goals`, {
+        name: uniqueName('goal'),
+        parameters,
+      });
+      const { id: goalId, name } = assertStatus(created, 200, 'create goal').body;
+      const ownerPath = `/api/websites/${ownerWebsiteId}/goals/${goalId}`;
+      const owned = await user.get(ownerPath);
+
+      expect(owned.status).toBe(200);
+
+      const change = {
+        name: uniqueName('changed'),
+        parameters: { type: 'path', value: '/changed' },
+      };
+      const swapped = await attacker.post(
+        `/api/websites/${attackerWebsiteId}/goals/${goalId}`,
+        change,
+      );
+
+      expect([401, 404]).toContain(swapped.status);
+      expect(swapped.text).not.toContain(name);
+      expect(swapped.text).not.toContain(change.name);
+      expect(swapped.text).not.toContain(ownerWebsiteId);
+
+      // The owner's goal is unchanged after the denied write.
+      const after = await user.get(ownerPath);
+
+      expect(after.status).toBe(200);
+      expect(after.body).toEqual(owned.body);
+      expect(after.body).toMatchObject({
+        id: goalId,
+        websiteId: ownerWebsiteId,
+        name,
+        parameters,
+      });
+    } finally {
+      for (const id of [attackerWebsiteId, ownerWebsiteId]) {
+        if (id) {
+          await deleteWebsite(admin, id);
+        }
+      }
+
+      await deleteUser(admin, attackerUser.id);
+    }
+  });
+
   test('DELETE /api/websites/{websiteId}/goals/{goalId} denies a hostile user swapping in another parent website', async ({
     admin,
     user,
