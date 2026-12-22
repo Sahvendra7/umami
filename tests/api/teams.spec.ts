@@ -1236,3 +1236,56 @@ test('GET /api/teams/{teamId}/pixels denies a manager that was removed from the 
     await deleteUser(admin, created.id);
   }
 });
+
+test('GET /api/teams/{teamId}/users denies a manager that was removed from the team and keeps the team', async ({
+  admin,
+  api,
+}) => {
+  const created = await createUser(admin);
+  const team = await createTeam(admin);
+
+  try {
+    const joined = await admin.post(`/api/teams/${team.id}/users`, {
+      userId: created.id,
+      role: ROLES.teamManager,
+    });
+
+    expect(joined.status).toBe(200);
+
+    const exMember = api.bearer(
+      await login(api, { username: created.username, password: created.password }),
+    );
+
+    // While still a member the same login can list the team users.
+    const asMember = await exMember.get(`/api/teams/${team.id}/users`);
+
+    expect(asMember.status).toBe(200);
+    expect(asMember.body.data.map((m: any) => m.user.id)).toContain(created.id);
+
+    const removed = await admin.del(`/api/teams/${team.id}/users/${created.id}`);
+    const beforeTeam = await admin.get(`/api/teams/${team.id}`);
+    const beforeUsers = await admin.get(`/api/teams/${team.id}/users`);
+    const denied = await exMember.get(`/api/teams/${team.id}/users`);
+    const deniedWrite = await exMember.post(`/api/teams/${team.id}`, {
+      name: uniqueName('ex-member'),
+    });
+    const afterTeam = await admin.get(`/api/teams/${team.id}`);
+    const afterUsers = await admin.get(`/api/teams/${team.id}/users`);
+
+    expect(removed.status).toBe(200);
+    expect(beforeTeam.status).toBe(200);
+    expect(beforeUsers.status).toBe(200);
+    expect(beforeUsers.body.data.map((m: any) => m.user.id)).not.toContain(created.id);
+    expect(denied.status).toBe(401);
+    expect(denied.body).not.toHaveProperty('data');
+    expect(deniedWrite.status).toBe(401);
+    // The team and its users are unchanged.
+    expect(afterTeam.status).toBe(200);
+    expect(afterTeam.body).toEqual(beforeTeam.body);
+    expect(afterUsers.status).toBe(200);
+    expect(afterUsers.body).toEqual(beforeUsers.body);
+  } finally {
+    await deleteTeam(admin, team.id);
+    await deleteUser(admin, created.id);
+  }
+});
