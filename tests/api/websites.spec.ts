@@ -1556,6 +1556,54 @@ test.describe('Websites', () => {
     }
   });
 
+  test('GET /api/websites/{websiteId}/goals/{goalId} denies a hostile user swapping in another parent website', async ({
+    admin,
+    user,
+    viewer,
+    seed,
+  }) => {
+    // The viewer owns nothing, so its "own" parents are websites it has no access to. Deleting the
+    // throwaway websites also removes the goals created on them.
+    let personalWebsiteId = '';
+    let otherWebsiteId = '';
+
+    try {
+      personalWebsiteId = (await createWebsite(user)).id;
+      otherWebsiteId = (await createWebsite(admin)).id;
+
+      const created = await user.post(`/api/websites/${personalWebsiteId}/goals`, {
+        name: uniqueName('goal'),
+        parameters: { type: 'path', value: '/' },
+      });
+      const { id: goalId, name } = assertStatus(created, 200, 'create goal').body;
+      const ownedPath = `/api/websites/${personalWebsiteId}/goals/${goalId}`;
+
+      for (const parentId of [seed.website.id, otherWebsiteId, UNKNOWN_UUID]) {
+        const swapped = await viewer.get(`/api/websites/${parentId}/goals/${goalId}`);
+
+        expect([401, 404]).toContain(swapped.status);
+        expect(swapped.text).not.toContain(name);
+      }
+
+      // The owner's goal is readable and unchanged after the denied reads.
+      const after = await user.get(ownedPath);
+
+      expect(after.status).toBe(200);
+      expect(after.body).toMatchObject({
+        id: goalId,
+        websiteId: personalWebsiteId,
+        name,
+        parameters: { type: 'path', value: '/' },
+      });
+    } finally {
+      for (const id of [personalWebsiteId, otherWebsiteId]) {
+        if (id) {
+          await deleteWebsite(admin, id);
+        }
+      }
+    }
+  });
+
   test('GET /api/websites/{websiteId}/goals/{goalId}/breakdown is limited to the owner and team members', async ({
     admin,
     user,
