@@ -495,4 +495,58 @@ test.describe('Shares', () => {
       await deleteUser(admin, created.id);
     }
   });
+
+  test('POST /api/share/id/{shareId} denies a view-only user even with a team manager role', async ({
+    admin,
+    api,
+  }) => {
+    const created = await createUser(admin);
+    const team = await createTeam(admin);
+    const website = await createWebsite(admin, { teamId: team.id });
+    let viewOnlyShareId = '';
+
+    try {
+      const share = await admin.post(`/api/websites/${website.id}/shares`, {
+        name: uniqueName('view-only-share'),
+      });
+      expect(share.status).toBe(200);
+      viewOnlyShareId = share.body.id;
+
+      const joined = await admin.post(`/api/teams/${team.id}/users`, {
+        userId: created.id,
+        role: ROLES.teamManager,
+      });
+      const demoted = await admin.post(`/api/users/${created.id}`, { role: ROLES.viewOnly });
+
+      expect(joined.status).toBe(200);
+      expect(demoted.status).toBe(200);
+      expect(demoted.body).toMatchObject({ id: created.id, role: ROLES.viewOnly });
+
+      const viewOnly = api.bearer(
+        await login(api, { username: created.username, password: created.password }),
+      );
+
+      const before = await admin.get(`/api/share/id/${viewOnlyShareId}`);
+      const denied = await viewOnly.post(`/api/share/id/${viewOnlyShareId}`, {
+        name: uniqueName('hijacked'),
+        slug: uniqueSlug('hijacked'),
+        parameters: { overview: true },
+      });
+      const after = await admin.get(`/api/share/id/${viewOnlyShareId}`);
+
+      expect(before.status).toBe(200);
+      expect(denied.status).toBe(401);
+      // The share is unchanged.
+      expect(after.status).toBe(200);
+      expect(after.body).toEqual(before.body);
+    } finally {
+      if (viewOnlyShareId) {
+        await admin.del(`/api/share/id/${viewOnlyShareId}`);
+      }
+
+      await deleteWebsite(admin, website.id);
+      await deleteTeam(admin, team.id);
+      await deleteUser(admin, created.id);
+    }
+  });
 });
