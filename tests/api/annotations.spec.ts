@@ -880,4 +880,61 @@ test.describe('Annotations', () => {
       await deleteUser(admin, created.id);
     }
   });
+
+  test('POST /api/websites/{websiteId}/annotations denies a user removed from the team and keeps the annotations', async ({
+    admin,
+    api,
+  }) => {
+    const created = await createUser(admin);
+    const team = await createTeam(admin);
+    let sharedId = '';
+
+    try {
+      const joined = await admin.post(`/api/teams/${team.id}/users`, {
+        userId: created.id,
+        role: ROLES.teamManager,
+      });
+      expect(joined.status).toBe(200);
+
+      sharedId = (await createWebsite(admin, { teamId: team.id })).id;
+      const path = `/api/websites/${sharedId}/annotations`;
+
+      const teamMember = api.bearer(
+        await login(api, { username: created.username, password: created.password }),
+      );
+
+      // While still a member, the same login may create an annotation.
+      const allowed = await teamMember.post(path, {
+        date: date.toISOString(),
+        note: uniqueName('member'),
+      });
+      expect(allowed.status).toBe(200);
+      expect(allowed.body).toMatchObject({ id: expect.any(String), websiteId: sharedId });
+
+      const before = await admin.get(path);
+      expect(before.status).toBe(200);
+      expect(before.body.data.map((a: any) => a.id)).toEqual([allowed.body.id]);
+
+      const removed = await admin.del(`/api/teams/${team.id}/users/${created.id}`);
+      expect(removed.status).toBe(200);
+
+      const denied = await teamMember.post(path, {
+        date: date.toISOString(),
+        note: uniqueName('after-removal'),
+      });
+      const after = await admin.get(path);
+
+      expect(denied.status).toBe(401);
+      // The website's annotations are unchanged.
+      expect(after.status).toBe(200);
+      expect(after.body).toEqual(before.body);
+    } finally {
+      if (sharedId) {
+        await deleteWebsite(admin, sharedId);
+      }
+
+      await deleteTeam(admin, team.id);
+      await deleteUser(admin, created.id);
+    }
+  });
 });
