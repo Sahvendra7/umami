@@ -3396,4 +3396,56 @@ test.describe('Websites', () => {
       await deleteUser(admin, created.id);
     }
   });
+
+  test('DELETE /api/websites/{websiteId}/goals/{goalId} denies a view-only user even with a team manager role', async ({
+    admin,
+    api,
+  }) => {
+    const created = await createUser(admin);
+    const team = await createTeam(admin);
+    let sharedId = '';
+    let goalId = '';
+
+    try {
+      const joined = await admin.post(`/api/teams/${team.id}/users`, {
+        userId: created.id,
+        role: ROLES.teamManager,
+      });
+      const demoted = await admin.post(`/api/users/${created.id}`, { role: ROLES.viewOnly });
+
+      expect(joined.status).toBe(200);
+      expect(demoted.status).toBe(200);
+      expect(demoted.body).toMatchObject({ id: created.id, role: ROLES.viewOnly });
+
+      sharedId = (await createWebsite(admin, { teamId: team.id })).id;
+      const goalRes = await admin.post(`/api/websites/${sharedId}/goals`, {
+        name: uniqueName('view-only'),
+        parameters: { type: 'path', value: '/' },
+      });
+      expect(goalRes.status).toBe(200);
+      goalId = goalRes.body.id;
+
+      const viewOnly = api.bearer(
+        await login(api, { username: created.username, password: created.password }),
+      );
+
+      const goalPath = `/api/websites/${sharedId}/goals/${goalId}`;
+      const before = await admin.get(goalPath);
+      const denied = await viewOnly.del(goalPath);
+      const after = await admin.get(goalPath);
+
+      expect(before.status).toBe(200);
+      expect(denied.status).toBe(401);
+      // The goal is unchanged.
+      expect(after.status).toBe(200);
+      expect(after.body).toEqual(before.body);
+    } finally {
+      if (sharedId) {
+        await deleteWebsite(admin, sharedId);
+      }
+
+      await deleteTeam(admin, team.id);
+      await deleteUser(admin, created.id);
+    }
+  });
 });
