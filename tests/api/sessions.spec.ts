@@ -262,6 +262,50 @@ test.describe('Sessions', () => {
     }
   });
 
+  test('GET /api/websites/{websiteId}/sessions/{sessionId}/replays denies a hostile user swapping in another parent website', async ({
+    admin,
+    viewer,
+    seed,
+  }) => {
+    // The viewer owns nothing, so its "own" parents are websites it has no access to.
+    let otherWebsiteId = '';
+
+    try {
+      otherWebsiteId = (await createWebsite(admin)).id;
+
+      const ownedPath = `/api/websites/${seed.website.id}/sessions/${seed.data.replaySessionId}/replays`;
+      const before = await admin.get(ownedPath, { params: dateRange(seed, { pageSize: 100 }) });
+
+      expect(before.status).toBe(200);
+      expect(before.body.data.map((row: any) => row.id)).toContain(seed.data.replayVisitId);
+
+      for (const parentId of [otherWebsiteId, UNKNOWN_UUID]) {
+        const swapped = await viewer.get(
+          `/api/websites/${parentId}/sessions/${seed.data.replaySessionId}/replays`,
+          { params: dateRange(seed, { pageSize: 100 }) },
+        );
+
+        // Denied, or scoped to the swapped parent and therefore empty.
+        expect([200, 401, 404]).toContain(swapped.status);
+        if (swapped.status === 200) {
+          expect(swapped.body.data).toEqual([]);
+        }
+        expect(swapped.text).not.toContain(seed.data.replayVisitId);
+        expect(swapped.text).not.toContain(seed.website.id);
+      }
+
+      // The owner's replay list is still readable and unchanged after the denied reads.
+      const after = await admin.get(ownedPath, { params: dateRange(seed, { pageSize: 100 }) });
+
+      expect(after.status).toBe(200);
+      expect(after.body.data).toEqual(before.body.data);
+    } finally {
+      if (otherWebsiteId) {
+        await deleteWebsite(admin, otherWebsiteId);
+      }
+    }
+  });
+
   test('GET /api/websites/{websiteId}/sessions/{sessionId}/properties returns session data', async ({
     admin,
     viewer,
