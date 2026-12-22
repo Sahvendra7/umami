@@ -917,3 +917,44 @@ test('GET /api/teams/{teamId}/users/{userId} rejects a parent swap from an attac
     await deleteUser(admin, created.id);
   }
 });
+
+test('DELETE /api/teams/{teamId} denies a manager that was removed from the team and keeps the team', async ({
+  admin,
+  api,
+}) => {
+  const created = await createUser(admin);
+  const team = await createTeam(admin);
+
+  try {
+    const joined = await admin.post(`/api/teams/${team.id}/users`, {
+      userId: created.id,
+      role: ROLES.teamManager,
+    });
+    const exMember = api.bearer(
+      await login(api, { username: created.username, password: created.password }),
+    );
+
+    // While still a member the same login can read the team.
+    const asMember = await exMember.get(`/api/teams/${team.id}`);
+
+    expect(joined.status).toBe(200);
+    expect(asMember.status).toBe(200);
+    expect(asMember.body).toMatchObject({ id: team.id });
+
+    const removed = await admin.del(`/api/teams/${team.id}/users/${created.id}`);
+    const before = await admin.get(`/api/teams/${team.id}`);
+    const denied = await exMember.del(`/api/teams/${team.id}`);
+    const after = await admin.get(`/api/teams/${team.id}`);
+
+    expect(removed.status).toBe(200);
+    expect(before.status).toBe(200);
+    expect(denied.status).toBe(401);
+    expect(denied.body).not.toEqual({ ok: true });
+    // The team is unchanged.
+    expect(after.status).toBe(200);
+    expect(after.body).toEqual(before.body);
+  } finally {
+    await deleteTeam(admin, team.id);
+    await deleteUser(admin, created.id);
+  }
+});
