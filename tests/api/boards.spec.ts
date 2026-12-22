@@ -128,6 +128,63 @@ test.describe('Boards', () => {
     expect(other.body.data.map((b: any) => b.id)).not.toContain(boardId);
   });
 
+  test('GET /api/boards/{boardId} returns a board removed from the team', async ({
+    admin,
+    user,
+    api,
+    seed,
+  }) => {
+    const created = await createUser(admin);
+    const team = await createTeam(admin);
+    let boardId = '';
+
+    try {
+      const joined = await admin.post(`/api/teams/${team.id}/users`, {
+        userId: created.id,
+        role: ROLES.teamManager,
+      });
+      expect(joined.status).toBe(200);
+
+      const board = await admin.post('/api/boards', {
+        type: 'mixed',
+        name: uniqueName('team-board'),
+        description: '',
+        teamId: team.id,
+      });
+      expect(board.status).toBe(200);
+      boardId = board.body.id;
+
+      const teamMember = api.bearer(
+        await login(api, { username: created.username, password: created.password }),
+      );
+
+      const before = await teamMember.get(`/api/boards/${boardId}`);
+      expect(before.status).toBe(200);
+      expect(before.body).toMatchObject({ id: boardId, teamId: team.id });
+
+      const removed = await admin.del(`/api/teams/${team.id}/users/${created.id}`);
+      expect(removed.status).toBe(200);
+
+      const afterGet = await teamMember.get(`/api/boards/${boardId}`);
+      expect(afterGet.status).toBe(401);
+
+      const update = await teamMember.post(`/api/boards/${boardId}`, {
+        name: uniqueName('updated'),
+      });
+      expect(update.status).toBe(401);
+
+      const after = await admin.get(`/api/boards/${boardId}`);
+      expect(after.status).toBe(200);
+      expect(after.body.name).toBe(board.body.name);
+    } finally {
+      if (boardId) {
+        await admin.del(`/api/boards/${boardId}`);
+      }
+      await deleteTeam(admin, team.id);
+      await deleteUser(admin, created.id);
+    }
+  });
+
   test('GET /api/boards/{boardId} returns a board', async ({ admin, user, viewer, api, seed }) => {
     const response = await admin.get(`/api/boards/${boardId}`);
     const teamMember = await user.get(`/api/boards/${teamBoardId}`);
