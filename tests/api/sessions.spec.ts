@@ -188,6 +188,59 @@ test.describe('Sessions', () => {
     }
   });
 
+  test('GET /api/websites/{websiteId}/sessions/{sessionId} denies an attacker who owns the swapped-in parent website', async ({
+    admin,
+    api,
+    seed,
+  }) => {
+    const attackerUser = await createUser(admin);
+    let attackerWebsiteId = '';
+
+    try {
+      const attacker = api.bearer(
+        await login(api, { username: attackerUser.username, password: attackerUser.password }),
+      );
+
+      attackerWebsiteId = (await createWebsite(attacker)).id;
+
+      // The attacker really controls its own parent: it can read that website's sessions.
+      assertStatus(
+        await attacker.get(`/api/websites/${attackerWebsiteId}/sessions`, {
+          params: dateRange(seed),
+        }),
+        200,
+        'attacker reads own website sessions',
+      );
+
+      const ownedPath = `/api/websites/${seed.website.id}/sessions/${seed.data.sessionId}`;
+      const before = assertStatus(await admin.get(ownedPath), 200, 'read owner session').body;
+
+      const swapped = await attacker.get(
+        `/api/websites/${attackerWebsiteId}/sessions/${seed.data.sessionId}`,
+      );
+
+      expect([401, 404]).toContain(swapped.status);
+      expect(JSON.stringify(swapped.body ?? '')).not.toContain(seed.website.id);
+
+      // The owner's session is still readable and unchanged after the denied read.
+      const after = await admin.get(ownedPath);
+
+      expect(after.status).toBe(200);
+      expect(after.body).toMatchObject({
+        id: seed.data.sessionId,
+        websiteId: seed.website.id,
+      });
+      expect(after.body.firstAt).toBe(before.firstAt);
+      expect(after.body.lastAt).toBe(before.lastAt);
+    } finally {
+      if (attackerWebsiteId) {
+        await deleteWebsite(admin, attackerWebsiteId);
+      }
+
+      await deleteUser(admin, attackerUser.id);
+    }
+  });
+
   test('GET /api/websites/{websiteId}/sessions/{sessionId}/activity returns the event log', async ({
     admin,
     viewer,
