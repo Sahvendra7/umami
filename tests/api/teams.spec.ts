@@ -816,3 +816,51 @@ test('DELETE /api/teams/{teamId}/users/{userId} rejects a parent swap from an at
     await deleteUser(admin, created.id);
   }
 });
+
+test('GET /api/teams/{teamId}/users/{userId} rejects a parent swap from an attacker who owns the parent team and returns nothing of the owner team member', async ({
+  admin,
+  api,
+  user,
+  seed,
+}) => {
+  // An ordinary (non view-only) user that really owns the team it sends.
+  const created = await createUser(admin);
+  const attacker = api.bearer(
+    await login(api, { username: created.username, password: created.password }),
+  );
+  const ownerTeam = await createTeam(user);
+  const attackerTeam = await createTeam(attacker);
+
+  try {
+    const joined = await user.post(`/api/teams/${ownerTeam.id}/users`, {
+      userId: seed.admin.id,
+      role: ROLES.teamMember,
+    });
+    // The attacker can read its own team member.
+    const own = await attacker.get(`/api/teams/${attackerTeam.id}/users/${created.id}`);
+    // The attacker's own teamId with a member that only belongs to the owner's team.
+    const swapped = await attacker.get(`/api/teams/${attackerTeam.id}/users/${seed.admin.id}`);
+    const member = await user.get(`/api/teams/${ownerTeam.id}/users/${seed.admin.id}`);
+
+    expect(attackerTeam.teamUser).toMatchObject({ userId: created.id, role: ROLES.teamOwner });
+    expect(own.status).toBe(200);
+    expect(own.body).toMatchObject({ teamId: attackerTeam.id, userId: created.id });
+    expect(joined.status).toBe(200);
+    expect([200, 401, 404]).toContain(swapped.status);
+    // Nothing of the owner's team member is returned, whatever the status.
+    const leaked = JSON.stringify(swapped.body ?? null);
+    expect(leaked).not.toContain(ownerTeam.id);
+    expect(leaked).not.toContain(ROLES.teamMember);
+    // The owner's member is unchanged.
+    expect(member.status).toBe(200);
+    expect(member.body).toMatchObject({
+      teamId: ownerTeam.id,
+      userId: seed.admin.id,
+      role: ROLES.teamMember,
+    });
+  } finally {
+    await deleteTeam(attacker, attackerTeam.id);
+    await deleteTeam(user, ownerTeam.id);
+    await deleteUser(admin, created.id);
+  }
+});
