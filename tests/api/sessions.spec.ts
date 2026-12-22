@@ -509,6 +509,65 @@ test.describe('Sessions', () => {
     }
   });
 
+  test('GET /api/websites/{websiteId}/sessions/{sessionId}/properties denies an attacker who owns the swapped-in parent website', async ({
+    admin,
+    api,
+    seed,
+  }) => {
+    const attackerUser = await createUser(admin);
+    let attackerWebsiteId = '';
+
+    try {
+      const attacker = api.bearer(
+        await login(api, { username: attackerUser.username, password: attackerUser.password }),
+      );
+
+      attackerWebsiteId = (await createWebsite(attacker)).id;
+
+      // The attacker really controls its own parent: it can read that website's session properties.
+      assertStatus(
+        await attacker.get(
+          `/api/websites/${attackerWebsiteId}/sessions/${UNKNOWN_UUID}/properties`,
+        ),
+        200,
+        'attacker reads own website session properties',
+      );
+
+      const ownerPath = `/api/websites/${seed.website.id}/sessions/${identifiedSessionId}/properties`;
+      const owned = assertStatus(await admin.get(ownerPath), 200, 'read owner properties').body;
+
+      expect(owned.length).toBeGreaterThan(0);
+
+      const swapped = await attacker.get(
+        `/api/websites/${attackerWebsiteId}/sessions/${identifiedSessionId}/properties`,
+      );
+
+      // Denied, or scoped to the attacker's website and therefore empty.
+      expect([200, 401, 404]).toContain(swapped.status);
+      if (swapped.status === 200) {
+        expect(swapped.body).toEqual([]);
+      }
+      for (const row of owned) {
+        if (row.stringValue) {
+          expect(swapped.text).not.toContain(row.stringValue);
+        }
+      }
+      expect(swapped.text).not.toContain(seed.website.id);
+
+      // The owner's session properties are still readable and unchanged after the denied read.
+      const after = await admin.get(ownerPath);
+
+      expect(after.status).toBe(200);
+      expect(after.body).toEqual(owned);
+    } finally {
+      if (attackerWebsiteId) {
+        await deleteWebsite(admin, attackerWebsiteId);
+      }
+
+      await deleteUser(admin, attackerUser.id);
+    }
+  });
+
   test('GET /api/websites/{websiteId}/sessions/stats returns session totals', async ({
     admin,
     share,
