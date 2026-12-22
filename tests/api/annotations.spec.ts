@@ -820,4 +820,64 @@ test.describe('Annotations', () => {
       await deleteUser(admin, created.id);
     }
   });
+
+  test('GET /api/websites/{websiteId}/annotations denies a user removed from the team and keeps the annotations', async ({
+    admin,
+    api,
+  }) => {
+    const created = await createUser(admin);
+    const team = await createTeam(admin);
+    let sharedId = '';
+
+    try {
+      const joined = await admin.post(`/api/teams/${team.id}/users`, {
+        userId: created.id,
+        role: ROLES.teamManager,
+      });
+      expect(joined.status).toBe(200);
+
+      sharedId = (await createWebsite(admin, { teamId: team.id })).id;
+      const path = `/api/websites/${sharedId}/annotations`;
+
+      const annotation = await admin.post(path, {
+        date: date.toISOString(),
+        note: uniqueName('removed'),
+      });
+      expect(annotation.status).toBe(200);
+
+      const teamMember = api.bearer(
+        await login(api, { username: created.username, password: created.password }),
+      );
+
+      const allowed = await teamMember.get(path);
+      expect(allowed.status).toBe(200);
+      expect(allowed.body.data.map((a: any) => a.id)).toEqual([annotation.body.id]);
+
+      const before = await admin.get(path);
+      expect(before.status).toBe(200);
+
+      const removed = await admin.del(`/api/teams/${team.id}/users/${created.id}`);
+      expect(removed.status).toBe(200);
+
+      const deniedGet = await teamMember.get(path);
+      const deniedPost = await teamMember.post(path, {
+        date: date.toISOString(),
+        note: uniqueName('after-removal'),
+      });
+      const after = await admin.get(path);
+
+      expect(deniedGet.status).toBe(401);
+      expect(deniedPost.status).toBe(401);
+      // The website's annotations are unchanged.
+      expect(after.status).toBe(200);
+      expect(after.body).toEqual(before.body);
+    } finally {
+      if (sharedId) {
+        await deleteWebsite(admin, sharedId);
+      }
+
+      await deleteTeam(admin, team.id);
+      await deleteUser(admin, created.id);
+    }
+  });
 });
