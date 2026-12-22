@@ -324,6 +324,59 @@ test.describe('Annotations', () => {
     }
   });
 
+  test('GET /api/websites/{websiteId}/annotations/{annotationId} denies a hostile user swapping in another parent website', async ({
+    admin,
+    user,
+    viewer,
+    seed,
+  }) => {
+    // The viewer owns nothing and cannot create websites, so its "own" parents are websites it has no access to.
+    let personalWebsiteId = '';
+    let otherWebsiteId = '';
+
+    try {
+      personalWebsiteId = (await createWebsite(user)).id;
+      otherWebsiteId = (await createWebsite(admin)).id;
+
+      const data = { date: date.toISOString(), note: uniqueName('note') };
+      const owned = await user.post(`/api/websites/${personalWebsiteId}/annotations`, data);
+
+      expect(owned.status).toBe(200);
+
+      const annotationId = owned.body.id;
+      const ownedPath = `/api/websites/${personalWebsiteId}/annotations/${annotationId}`;
+      const change = { ...data, note: uniqueName('changed') };
+
+      for (const parentId of [seed.website.id, otherWebsiteId, UNKNOWN_UUID]) {
+        const swapped = `/api/websites/${parentId}/annotations/${annotationId}`;
+        const read = await viewer.get(swapped);
+        const write = await viewer.post(swapped, change);
+
+        expect([401, 404]).toContain(read.status);
+        expect([401, 404]).toContain(write.status);
+        expect(read.text).not.toContain(data.note);
+      }
+
+      // The owner's annotation is unchanged after the denied writes.
+      const after = await user.get(ownedPath);
+
+      expect(after.status).toBe(200);
+      expect(after.body).toMatchObject({
+        id: annotationId,
+        websiteId: personalWebsiteId,
+        note: data.note,
+      });
+    } finally {
+      if (personalWebsiteId) {
+        await deleteWebsite(admin, personalWebsiteId);
+      }
+
+      if (otherWebsiteId) {
+        await deleteWebsite(admin, otherWebsiteId);
+      }
+    }
+  });
+
   test('POST /api/websites/{websiteId}/annotations/{annotationId} is limited to the owner and team members', async ({
     admin,
     user,
