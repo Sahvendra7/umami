@@ -3555,6 +3555,73 @@ test.describe('Websites', () => {
     }
   });
 
+  test('GET /api/websites/{websiteId}/funnels/{funnelId}/chart denies a user removed from the team and keeps the funnel', async ({
+    admin,
+    api,
+    seed,
+  }) => {
+    const created = await createUser(admin);
+    const team = await createTeam(admin);
+    let sharedId = '';
+
+    try {
+      const joined = await admin.post(`/api/teams/${team.id}/users`, {
+        userId: created.id,
+        role: ROLES.teamManager,
+      });
+      expect(joined.status).toBe(200);
+
+      sharedId = (await createWebsite(admin, { teamId: team.id })).id;
+
+      const steps = [
+        { type: 'path', value: '/' },
+        { type: 'path', value: '/pricing' },
+      ];
+      const funnel = await admin.post(`/api/websites/${sharedId}/funnels`, {
+        name: uniqueName('ex-member-funnel'),
+        parameters: { window: 60, steps },
+      });
+      expect(funnel.status).toBe(200);
+
+      const funnelPath = `/api/websites/${sharedId}/funnels/${funnel.body.id}`;
+      const path = `${funnelPath}/chart`;
+      const query = { params: dateRange(seed) };
+      const member = api.bearer(
+        await login(api, { username: created.username, password: created.password }),
+      );
+
+      // While still a member the same login can read the chart on the team website.
+      const allowed = await member.get(path, query);
+      expect(allowed.status).toBe(200);
+
+      const removed = await admin.del(`/api/teams/${team.id}/users/${created.id}`);
+      expect(removed.status).toBe(200);
+
+      const before = await admin.get(funnelPath);
+      const denied = await member.get(path, query);
+      // A write with the stale login is denied too, so the funnel can only be unchanged by denial.
+      const deniedWrite = await member.post(funnelPath, {
+        name: uniqueName('ex-member-renamed'),
+        parameters: { window: 60, steps },
+      });
+      const after = await admin.get(funnelPath);
+
+      expect(before.status).toBe(200);
+      expect(denied.status).toBe(401);
+      expect(deniedWrite.status).toBe(401);
+      // The funnel is unchanged after the denied write.
+      expect(after.status).toBe(200);
+      expect(after.body).toEqual(before.body);
+    } finally {
+      if (sharedId) {
+        await deleteWebsite(admin, sharedId);
+      }
+
+      await deleteTeam(admin, team.id);
+      await deleteUser(admin, created.id);
+    }
+  });
+
   test('GET /api/websites/{websiteId}/funnels/{funnelId}/chart denies a hostile user swapping in another parent website', async ({
     admin,
     user,
