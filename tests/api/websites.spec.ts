@@ -789,6 +789,64 @@ test.describe('Websites', () => {
     }
   });
 
+  test('GET /api/websites/{websiteId}/performance/chart denies a user removed from the team and keeps the website', async ({
+    admin,
+    api,
+    seed,
+  }) => {
+    const created = await createUser(admin);
+    const team = await createTeam(admin);
+    let sharedId = '';
+
+    try {
+      const joined = await admin.post(`/api/teams/${team.id}/users`, {
+        userId: created.id,
+        role: ROLES.teamManager,
+      });
+      expect(joined.status).toBe(200);
+
+      sharedId = (await createWebsite(admin, { teamId: team.id })).id;
+      const path = `/api/websites/${sharedId}/performance/chart`;
+      // The query is validated before the permission check.
+      const query = { params: dateRange(seed, { unit: 'day' }) };
+
+      const member = api.bearer(
+        await login(api, { username: created.username, password: created.password }),
+      );
+
+      // While still a member the same login can read the performance chart of the team website.
+      const allowed = await member.get(path, query);
+      expect(allowed.status).toBe(200);
+
+      const removed = await admin.del(`/api/teams/${team.id}/users/${created.id}`);
+      expect(removed.status).toBe(200);
+
+      const before = await admin.get(`/api/websites/${sharedId}`);
+
+      const denied = await member.get(path, query);
+      // A write with the stale login is denied too, so the website can only be unchanged by denial.
+      const deniedWrite = await member.post(`/api/websites/${sharedId}`, {
+        name: uniqueName('ex-member'),
+      });
+
+      const after = await admin.get(`/api/websites/${sharedId}`);
+
+      expect(before.status).toBe(200);
+      expect(denied.status).toBe(401);
+      expect(deniedWrite.status).toBe(401);
+      // The website is unchanged after the denied write.
+      expect(after.status).toBe(200);
+      expect(after.body).toEqual(before.body);
+    } finally {
+      if (sharedId) {
+        await deleteWebsite(admin, sharedId);
+      }
+
+      await deleteTeam(admin, team.id);
+      await deleteUser(admin, created.id);
+    }
+  });
+
   test('GET /api/websites/{websiteId}/performance/metrics is limited to the owner and team members', async ({
     admin,
     user,
