@@ -1,5 +1,16 @@
 import { expect, test } from './fixtures';
+import { login } from './helpers/auth';
+import { ROLES } from './helpers/constants';
 import { dateRange, TIMEZONE } from './helpers/dates';
+import {
+  createTeam,
+  createUser,
+  createWebsite,
+  deleteTeam,
+  deleteUser,
+  deleteWebsite,
+  uniqueName,
+} from './helpers/entities';
 
 /**
  * Seeded session data on `seed.website` comes from the `identify` calls of the
@@ -91,6 +102,57 @@ test.describe('Session data', () => {
     expect(shared.status).toBe(200);
     expect(denied.status).toBe(401);
     expect(missingProperty.status).toBe(400);
+  });
+
+  test('GET /api/websites/{websiteId}/session-data-pivot denies a user removed from the team and keeps the website', async ({
+    admin,
+    api,
+    seed,
+  }) => {
+    const created = await createUser(admin);
+    const team = await createTeam(admin);
+    let teamWebsiteId = '';
+
+    try {
+      const joined = await admin.post(`/api/teams/${team.id}/users`, {
+        userId: created.id,
+        role: ROLES.teamManager,
+      });
+      expect(joined.status).toBe(200);
+
+      const teamWebsite = await createWebsite(admin, { teamId: team.id });
+      teamWebsiteId = teamWebsite.id;
+
+      const teamMember = api.bearer(
+        await login(api, { username: created.username, password: created.password }),
+      );
+      const path = `/api/websites/${teamWebsiteId}/session-data-pivot`;
+      const params = dateRange(seed, { propertyName: 'plan' });
+
+      const before = await teamMember.get(path, { params });
+      expect(before.status).toBe(200);
+
+      const removed = await admin.del(`/api/teams/${team.id}/users/${created.id}`);
+      expect(removed.status).toBe(200);
+
+      const afterGet = await teamMember.get(path, { params });
+      expect(afterGet.status).toBe(401);
+
+      const update = await teamMember.post(`/api/websites/${teamWebsiteId}`, {
+        name: uniqueName('updated'),
+      });
+      expect(update.status).toBe(401);
+
+      const after = await admin.get(`/api/websites/${teamWebsiteId}`);
+      expect(after.status).toBe(200);
+      expect(after.body.name).toBe(teamWebsite.name);
+    } finally {
+      if (teamWebsiteId) {
+        await deleteWebsite(admin, teamWebsiteId);
+      }
+      await deleteTeam(admin, team.id);
+      await deleteUser(admin, created.id);
+    }
   });
 
   test('GET /api/websites/{websiteId}/session-data/array-series expands array properties over time', async ({
