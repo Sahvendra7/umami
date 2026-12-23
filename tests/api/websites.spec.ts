@@ -5427,6 +5427,67 @@ test.describe('Websites', () => {
     }
   });
 
+  test('GET /api/websites/{websiteId}/goals/{goalId} denies a user removed from the team and keeps the goal', async ({
+    admin,
+    api,
+  }) => {
+    const created = await createUser(admin);
+    const team = await createTeam(admin);
+    let sharedId = '';
+
+    try {
+      const joined = await admin.post(`/api/teams/${team.id}/users`, {
+        userId: created.id,
+        role: ROLES.teamManager,
+      });
+      expect(joined.status).toBe(200);
+
+      sharedId = (await createWebsite(admin, { teamId: team.id })).id;
+      const name = uniqueName('ex-member');
+      const goalRes = await admin.post(`/api/websites/${sharedId}/goals`, {
+        name,
+        parameters: { type: 'path', value: '/' },
+      });
+      const goalId = assertStatus(goalRes, 200, 'create goal').body.id;
+      const goalPath = `/api/websites/${sharedId}/goals/${goalId}`;
+
+      const member = api.bearer(
+        await login(api, { username: created.username, password: created.password }),
+      );
+
+      // While still a member the same login can read the goal.
+      const allowed = await member.get(goalPath);
+      expect(allowed.status).toBe(200);
+      expect(allowed.body).toMatchObject({ id: goalId, name });
+
+      const removed = await admin.del(`/api/teams/${team.id}/users/${created.id}`);
+      expect(removed.status).toBe(200);
+
+      const before = await admin.get(goalPath);
+      const denied = await member.get(goalPath);
+      const deniedWrite = await member.post(goalPath, {
+        name: uniqueName('ex-member-renamed'),
+        parameters: { type: 'path', value: '/changed' },
+      });
+      const after = await admin.get(goalPath);
+
+      expect(before.status).toBe(200);
+      expect(denied.status).toBe(401);
+      expect(denied.text).not.toContain(name);
+      expect(deniedWrite.status).toBe(401);
+      // The goal is unchanged after the denied write.
+      expect(after.status).toBe(200);
+      expect(after.body).toEqual(before.body);
+    } finally {
+      if (sharedId) {
+        await deleteWebsite(admin, sharedId);
+      }
+
+      await deleteTeam(admin, team.id);
+      await deleteUser(admin, created.id);
+    }
+  });
+
   test('DELETE /api/websites/{websiteId}/sessions/{sessionId} denies a view-only user even with a team manager role', async ({
     admin,
     api,
