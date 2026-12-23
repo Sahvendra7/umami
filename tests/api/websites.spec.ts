@@ -2513,6 +2513,76 @@ test.describe('Websites', () => {
     }
   });
 
+  test('POST /api/websites/{websiteId}/funnels denies a user removed from the team and keeps the website', async ({
+    admin,
+    api,
+  }) => {
+    const created = await createUser(admin);
+    const team = await createTeam(admin);
+    let sharedId = '';
+
+    try {
+      const joined = await admin.post(`/api/teams/${team.id}/users`, {
+        userId: created.id,
+        role: ROLES.teamManager,
+      });
+      expect(joined.status).toBe(200);
+
+      sharedId = (await createWebsite(admin, { teamId: team.id })).id;
+
+      const member = api.bearer(
+        await login(api, { username: created.username, password: created.password }),
+      );
+
+      // The body is validated before the permission check, and a funnel needs two steps.
+      const payload = (name: string) => ({
+        name,
+        parameters: {
+          window: 60,
+          steps: [
+            { type: 'path', value: '/' },
+            { type: 'path', value: '/pricing' },
+          ],
+        },
+      });
+      const memberName = uniqueName('funnel');
+
+      // While still a member the same login can create a funnel on the team website.
+      const allowed = await member.post(`/api/websites/${sharedId}/funnels`, payload(memberName));
+      expect(allowed.status).toBe(200);
+      expect(allowed.body).toMatchObject({ name: memberName, websiteId: sharedId });
+
+      const removed = await admin.del(`/api/teams/${team.id}/users/${created.id}`);
+      expect(removed.status).toBe(200);
+
+      const websiteBefore = await admin.get(`/api/websites/${sharedId}`);
+      const funnelsBefore = await admin.get(`/api/websites/${sharedId}/funnels`);
+
+      const deniedName = uniqueName('ex-member-funnel');
+      const denied = await member.post(`/api/websites/${sharedId}/funnels`, payload(deniedName));
+
+      const websiteAfter = await admin.get(`/api/websites/${sharedId}`);
+      const funnelsAfter = await admin.get(`/api/websites/${sharedId}/funnels`);
+
+      expect(websiteBefore.status).toBe(200);
+      expect(funnelsBefore.status).toBe(200);
+      expect(denied.status).toBe(401);
+      // The website is unchanged and no funnel was created by the denied write.
+      expect(websiteAfter.status).toBe(200);
+      expect(websiteAfter.body).toEqual(websiteBefore.body);
+      expect(funnelsAfter.status).toBe(200);
+      expect(funnelsAfter.body).toEqual(funnelsBefore.body);
+      expect(JSON.stringify(funnelsAfter.body)).not.toContain(deniedName);
+    } finally {
+      if (sharedId) {
+        await deleteWebsite(admin, sharedId);
+      }
+
+      await deleteTeam(admin, team.id);
+      await deleteUser(admin, created.id);
+    }
+  });
+
   test('DELETE /api/websites/{websiteId}/funnels/{funnelId} is limited to the owner and team members', async ({
     admin,
     user,
