@@ -5369,6 +5369,57 @@ test.describe('Websites', () => {
     }
   });
 
+  test('POST /api/websites/{websiteId}/reset denies a user removed from the team and keeps the website', async ({
+    admin,
+    api,
+  }) => {
+    const created = await createUser(admin);
+    const team = await createTeam(admin);
+    let sharedId = '';
+
+    try {
+      const joined = await admin.post(`/api/teams/${team.id}/users`, {
+        userId: created.id,
+        role: ROLES.teamManager,
+      });
+      expect(joined.status).toBe(200);
+
+      sharedId = (await createWebsite(admin, { teamId: team.id })).id;
+
+      const member = api.bearer(
+        await login(api, { username: created.username, password: created.password }),
+      );
+
+      // While still a member the same login can reset the team website.
+      const allowed = await member.post(`/api/websites/${sharedId}/reset`);
+      expect(allowed.status).toBe(200);
+      expect(allowed.body).toEqual({ ok: true });
+
+      const removed = await admin.del(`/api/teams/${team.id}/users/${created.id}`);
+      expect(removed.status).toBe(200);
+
+      const before = await admin.get(`/api/websites/${sharedId}`);
+      const denied = await member.post(`/api/websites/${sharedId}/reset`);
+      const after = await admin.get(`/api/websites/${sharedId}`);
+
+      expect(before.status).toBe(200);
+      expect(before.body).toMatchObject({ id: sharedId });
+      expect(before.body.resetAt).toBeTruthy();
+      expect(denied.status).toBe(401);
+      expect(denied.body).not.toEqual({ ok: true });
+      // The website is unchanged: the denied reset did not touch resetAt.
+      expect(after.status).toBe(200);
+      expect(after.body).toEqual(before.body);
+    } finally {
+      if (sharedId) {
+        await deleteWebsite(admin, sharedId);
+      }
+
+      await deleteTeam(admin, team.id);
+      await deleteUser(admin, created.id);
+    }
+  });
+
   test('POST /api/websites/{websiteId}/transfer moves a website between owners', async ({
     admin,
     user,
