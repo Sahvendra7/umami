@@ -782,6 +782,57 @@ test.describe('Event data', () => {
     }
   });
 
+  test('GET /api/websites/{websiteId}/event-data/stats denies a user removed from the team and keeps the website', async ({
+    admin,
+    api,
+    seed,
+  }) => {
+    const created = await createUser(admin);
+    const team = await createTeam(admin);
+    let teamWebsiteId = '';
+
+    try {
+      const joined = await admin.post(`/api/teams/${team.id}/users`, {
+        userId: created.id,
+        role: ROLES.teamManager,
+      });
+      expect(joined.status).toBe(200);
+
+      const teamWebsite = await createWebsite(admin, { teamId: team.id });
+      teamWebsiteId = teamWebsite.id;
+
+      const teamMember = api.bearer(
+        await login(api, { username: created.username, password: created.password }),
+      );
+      const path = `/api/websites/${teamWebsiteId}/event-data/stats`;
+      const params = dateRange(seed);
+
+      const before = await teamMember.get(path, { params });
+      expect(before.status).toBe(200);
+
+      const removed = await admin.del(`/api/teams/${team.id}/users/${created.id}`);
+      expect(removed.status).toBe(200);
+
+      const afterGet = await teamMember.get(path, { params });
+      expect(afterGet.status).toBe(401);
+
+      const update = await teamMember.post(`/api/websites/${teamWebsiteId}`, {
+        name: uniqueName('updated'),
+      });
+      expect(update.status).toBe(401);
+
+      const after = await admin.get(`/api/websites/${teamWebsiteId}`);
+      expect(after.status).toBe(200);
+      expect(after.body.name).toBe(teamWebsite.name);
+    } finally {
+      if (teamWebsiteId) {
+        await deleteWebsite(admin, teamWebsiteId);
+      }
+      await deleteTeam(admin, team.id);
+      await deleteUser(admin, created.id);
+    }
+  });
+
   test('GET /api/websites/{websiteId}/event-data/values returns value counts for a property', async ({
     admin,
     share,
