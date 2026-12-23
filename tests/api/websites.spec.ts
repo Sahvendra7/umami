@@ -2526,6 +2526,68 @@ test.describe('Websites', () => {
     }
   });
 
+  test('GET /api/websites/{websiteId}/goals/{goalId}/stats denies a user removed from the team and keeps the goal', async ({
+    admin,
+    api,
+    seed,
+  }) => {
+    const created = await createUser(admin);
+    const team = await createTeam(admin);
+    let sharedId = '';
+
+    try {
+      const joined = await admin.post(`/api/teams/${team.id}/users`, {
+        userId: created.id,
+        role: ROLES.teamManager,
+      });
+      expect(joined.status).toBe(200);
+
+      sharedId = (await createWebsite(admin, { teamId: team.id })).id;
+      const goalRes = await admin.post(`/api/websites/${sharedId}/goals`, {
+        name: uniqueName('ex-member'),
+        parameters: { type: 'path', value: '/' },
+      });
+      const goalId = assertStatus(goalRes, 200, 'create goal').body.id;
+      const goalPath = `/api/websites/${sharedId}/goals/${goalId}`;
+      const path = `${goalPath}/stats`;
+      const query = { params: dateRange(seed) };
+
+      const member = api.bearer(
+        await login(api, { username: created.username, password: created.password }),
+      );
+
+      // While still a member the same login can read the stats on the team website.
+      const allowed = await member.get(path, query);
+      expect(allowed.status).toBe(200);
+
+      const removed = await admin.del(`/api/teams/${team.id}/users/${created.id}`);
+      expect(removed.status).toBe(200);
+
+      const before = await admin.get(goalPath);
+      const denied = await member.get(path, query);
+      // A write with the stale login is denied too, so the goal can only be unchanged by denial.
+      const deniedWrite = await member.post(goalPath, {
+        name: uniqueName('ex-member-renamed'),
+        parameters: { type: 'path', value: '/changed' },
+      });
+      const after = await admin.get(goalPath);
+
+      expect(before.status).toBe(200);
+      expect(denied.status).toBe(401);
+      expect(deniedWrite.status).toBe(401);
+      // The goal is unchanged after the denied write.
+      expect(after.status).toBe(200);
+      expect(after.body).toEqual(before.body);
+    } finally {
+      if (sharedId) {
+        await deleteWebsite(admin, sharedId);
+      }
+
+      await deleteTeam(admin, team.id);
+      await deleteUser(admin, created.id);
+    }
+  });
+
   test('GET /api/websites/{websiteId}/funnels is limited to the owner and team members', async ({
     admin,
     user,
