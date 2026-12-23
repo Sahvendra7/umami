@@ -5264,6 +5264,64 @@ test.describe('Websites', () => {
     }
   });
 
+  test('POST /api/websites/{websiteId}/goals denies a user removed from the team and keeps the goals', async ({
+    admin,
+    api,
+  }) => {
+    const created = await createUser(admin);
+    const team = await createTeam(admin);
+    let sharedId = '';
+
+    try {
+      const joined = await admin.post(`/api/teams/${team.id}/users`, {
+        userId: created.id,
+        role: ROLES.teamManager,
+      });
+      expect(joined.status).toBe(200);
+
+      sharedId = (await createWebsite(admin, { teamId: team.id })).id;
+
+      const member = api.bearer(
+        await login(api, { username: created.username, password: created.password }),
+      );
+
+      const goalsPath = `/api/websites/${sharedId}/goals`;
+
+      // While still a member the same login can create a goal on the team website.
+      const allowed = await member.post(goalsPath, {
+        name: uniqueName('ex-member'),
+        parameters: { type: 'path', value: '/' },
+      });
+      expect(allowed.status).toBe(200);
+
+      const removed = await admin.del(`/api/teams/${team.id}/users/${created.id}`);
+      expect(removed.status).toBe(200);
+
+      const before = await admin.get(goalsPath);
+
+      // The body is validated before the permission check.
+      const denied = await member.post(goalsPath, {
+        name: uniqueName('ex-member'),
+        parameters: { type: 'path', value: '/' },
+      });
+
+      const after = await admin.get(goalsPath);
+
+      expect(before.status).toBe(200);
+      expect(denied.status).toBe(401);
+      // No goal was created after the removal.
+      expect(after.status).toBe(200);
+      expect(after.body).toEqual(before.body);
+    } finally {
+      if (sharedId) {
+        await deleteWebsite(admin, sharedId);
+      }
+
+      await deleteTeam(admin, team.id);
+      await deleteUser(admin, created.id);
+    }
+  });
+
   test('DELETE /api/websites/{websiteId}/goals/{goalId} denies a view-only user even with a team manager role', async ({
     admin,
     api,
