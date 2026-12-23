@@ -778,6 +778,61 @@ test.describe('Segments', () => {
     }
   });
 
+  test('DELETE /api/websites/{websiteId}/segments/{segmentId} denies a user removed from the team and keeps the segment', async ({
+    admin,
+    api,
+  }) => {
+    const created = await createUser(admin);
+    const team = await createTeam(admin);
+    let sharedId = '';
+
+    try {
+      const joined = await admin.post(`/api/teams/${team.id}/users`, {
+        userId: created.id,
+        role: ROLES.teamManager,
+      });
+      expect(joined.status).toBe(200);
+
+      sharedId = (await createWebsite(admin, { teamId: team.id })).id;
+
+      const segment = await admin.post(`/api/websites/${sharedId}/segments`, {
+        type: 'segment',
+        name: uniqueName('ex-member'),
+        parameters,
+      });
+      expect(segment.status).toBe(200);
+
+      const path = `/api/websites/${sharedId}/segments/${segment.body.id}`;
+      const member = api.bearer(
+        await login(api, { username: created.username, password: created.password }),
+      );
+
+      // While still a member the same login can read the team website's segment.
+      const allowed = await member.get(path);
+      expect(allowed.status).toBe(200);
+
+      const removed = await admin.del(`/api/teams/${team.id}/users/${created.id}`);
+      expect(removed.status).toBe(200);
+
+      const before = await admin.get(path);
+      const denied = await member.del(path);
+      const after = await admin.get(path);
+
+      expect(before.status).toBe(200);
+      expect(denied.status).toBe(401);
+      // The segment is unchanged.
+      expect(after.status).toBe(200);
+      expect(after.body).toEqual(before.body);
+    } finally {
+      if (sharedId) {
+        await deleteWebsite(admin, sharedId);
+      }
+
+      await deleteTeam(admin, team.id);
+      await deleteUser(admin, created.id);
+    }
+  });
+
   test('POST /api/websites/{websiteId}/segments/{segmentId} denies a view-only user even with a team manager role', async ({
     admin,
     api,
